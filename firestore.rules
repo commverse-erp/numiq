@@ -1,0 +1,236 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMonthKey(key) {
+      return key is string && key.size() == 7 && key.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isOwnerPath(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalStringList(data, field, maxSize) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxSize &&
+        (data[field].size() == 0 || data[field][0] is string)
+      );
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'companyName', 'defaultTaxMode', 'currency', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'companyName', 'gstin', 'defaultTaxMode', 'logoDataUrl',
+          'currency', 'hiddenKpis', 'sectionOrder', 'chartTypes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        isValidString(data.companyName, 1, 120) &&
+        isOptionalString(data, 'gstin', 20) &&
+        data.defaultTaxMode in ['exclusive', 'inclusive'] &&
+        isOptionalString(data, 'logoDataUrl', 180000) &&
+        data.currency == 'INR' &&
+        isOptionalStringList(data, 'hiddenKpis', 30) &&
+        isOptionalStringList(data, 'sectionOrder', 20) &&
+        (!('chartTypes' in data) || (data.chartTypes is map && data.chartTypes.size() <= 20)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMonthUpload(data, userId, monthKey) {
+      return data.keys().hasAll([
+          'ownerId', 'monthKey', 'financialYear', 'label',
+          'salesRowCount', 'returnsRowCount', 'salesTaxMode', 'returnsTaxMode',
+          'chunkCountSales', 'chunkCountReturns', 'isDemo', 'archived',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'monthKey', 'financialYear', 'label',
+          'salesFileName', 'returnsFileName',
+          'salesRowCount', 'returnsRowCount', 'salesTaxMode', 'returnsTaxMode',
+          'chunkCountSales', 'chunkCountReturns', 'isDemo', 'archived',
+          'dataQualitySummary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.monthKey is string && data.monthKey == monthKey && isValidMonthKey(data.monthKey) &&
+        isValidString(data.financialYear, 7, 12) &&
+        isValidString(data.label, 3, 32) &&
+        isOptionalString(data, 'salesFileName', 200) &&
+        isOptionalString(data, 'returnsFileName', 200) &&
+        data.salesRowCount is number && data.salesRowCount >= 0 && data.salesRowCount <= 500000 &&
+        data.returnsRowCount is number && data.returnsRowCount >= 0 && data.returnsRowCount <= 500000 &&
+        data.salesTaxMode in ['exclusive', 'inclusive'] &&
+        data.returnsTaxMode in ['exclusive', 'inclusive'] &&
+        data.chunkCountSales is number && data.chunkCountSales >= 0 && data.chunkCountSales <= 2000 &&
+        data.chunkCountReturns is number && data.chunkCountReturns >= 0 && data.chunkCountReturns <= 2000 &&
+        data.isDemo is bool &&
+        data.archived is bool &&
+        (!('dataQualitySummary' in data) || (data.dataQualitySummary is map && data.dataQualitySummary.size() <= 30)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTransactionChunk(data, userId, monthKey) {
+      return data.keys().hasAll(['ownerId', 'monthKey', 'kind', 'stage', 'chunkIndex', 'rows', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'monthKey', 'kind', 'stage', 'chunkIndex', 'rows', 'createdAt']) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.monthKey is string && data.monthKey == monthKey && isValidMonthKey(data.monthKey) &&
+        data.kind in ['sales', 'returns'] &&
+        data.stage in ['normalized', 'raw'] &&
+        data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 2000 &&
+        data.rows is list && data.rows.size() <= 250 &&
+        (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAnomalyReview(data, userId) {
+      return data.keys().hasAll(['ownerId', 'anomalyKey', 'status', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'anomalyKey', 'status', 'note', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        isValidString(data.anomalyKey, 1, 160) &&
+        data.status in ['open', 'reviewed', 'resolved'] &&
+        isOptionalString(data, 'note', 500) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedView(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'filters', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'filters', 'hiddenKpis', 'chartTypes', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        isValidString(data.name, 1, 80) &&
+        data.filters is map && data.filters.size() <= 25 &&
+        isOptionalStringList(data, 'hiddenKpis', 30) &&
+        (!('chartTypes' in data) || (data.chartTypes is map && data.chartTypes.size() <= 20)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // User profile & private settings
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerPath(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwnerPath(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwnerPath(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'companyName', 'gstin', 'defaultTaxMode', 'logoDataUrl',
+          'hiddenKpis', 'sectionOrder', 'chartTypes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwnerPath(userId);
+
+      // Monthly uploads
+      match /months/{monthKey} {
+        allow get: if isValidId(userId) && isValidMonthKey(monthKey) && isOwnerPath(userId);
+        allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidMonthKey(monthKey) && isOwnerPath(userId) &&
+          isValidMonthUpload(incoming(), userId, monthKey) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidMonthKey(monthKey) && isOwnerPath(userId) &&
+          isValidMonthUpload(incoming(), userId, monthKey) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().monthKey == existing().monthKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'salesFileName', 'returnsFileName', 'salesRowCount', 'returnsRowCount',
+            'salesTaxMode', 'returnsTaxMode', 'chunkCountSales', 'chunkCountReturns',
+            'isDemo', 'archived', 'dataQualitySummary', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidMonthKey(monthKey) && isOwnerPath(userId);
+
+        // Transaction chunks (raw & normalized stored separately)
+        match /chunks/{chunkId} {
+          allow get: if isValidId(userId) && isValidMonthKey(monthKey) && isValidId(chunkId) && isOwnerPath(userId);
+          allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidMonthKey(monthKey) && isValidId(chunkId) && isOwnerPath(userId) &&
+            isValidTransactionChunk(incoming(), userId, monthKey) &&
+            incoming().createdAt == request.time &&
+            exists(/databases/$(database)/documents/users/$(userId)/months/$(monthKey));
+          allow update: if isValidId(userId) && isValidMonthKey(monthKey) && isValidId(chunkId) && isOwnerPath(userId) &&
+            isValidTransactionChunk(incoming(), userId, monthKey) &&
+            incoming().ownerId == existing().ownerId &&
+            incoming().monthKey == existing().monthKey &&
+            incoming().kind == existing().kind &&
+            incoming().stage == existing().stage &&
+            incoming().chunkIndex == existing().chunkIndex &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rows']);
+          allow delete: if isValidId(userId) && isValidMonthKey(monthKey) && isValidId(chunkId) && isOwnerPath(userId);
+        }
+      }
+
+      // Anomaly reviews
+      match /anomalyReviews/{reviewId} {
+        allow get: if isValidId(userId) && isValidId(reviewId) && isOwnerPath(userId);
+        allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(reviewId) && isOwnerPath(userId) &&
+          isValidAnomalyReview(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(reviewId) && isOwnerPath(userId) &&
+          isValidAnomalyReview(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().anomalyKey == existing().anomalyKey &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(reviewId) && isOwnerPath(userId);
+      }
+
+      // Saved dashboard views & filter combinations
+      match /savedViews/{viewId} {
+        allow get: if isValidId(userId) && isValidId(viewId) && isOwnerPath(userId);
+        allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(viewId) && isOwnerPath(userId) &&
+          isValidSavedView(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(viewId) && isOwnerPath(userId) &&
+          isValidSavedView(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'filters', 'hiddenKpis', 'chartTypes', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(viewId) && isOwnerPath(userId);
+      }
+    }
+  }
+}

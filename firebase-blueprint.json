@@ -1,0 +1,128 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user business profile and dashboard settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "defaultTaxMode": { "type": "string", "enum": ["exclusive", "inclusive"] },
+        "logoDataUrl": { "type": "string", "maxLength": 180000 },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "hiddenKpis": { "type": "array" },
+        "sectionOrder": { "type": "array" },
+        "chartTypes": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "companyName", "defaultTaxMode", "currency", "createdAt", "updatedAt"]
+    },
+    "MonthUpload": {
+      "title": "MonthUpload",
+      "description": "Metadata and summary statistics for an uploaded financial month.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "financialYear": { "type": "string", "minLength": 7, "maxLength": 12 },
+        "label": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "salesFileName": { "type": "string", "maxLength": 200 },
+        "returnsFileName": { "type": "string", "maxLength": 200 },
+        "salesRowCount": { "type": "number" },
+        "returnsRowCount": { "type": "number" },
+        "salesTaxMode": { "type": "string", "enum": ["exclusive", "inclusive"] },
+        "returnsTaxMode": { "type": "string", "enum": ["exclusive", "inclusive"] },
+        "chunkCountSales": { "type": "number" },
+        "chunkCountReturns": { "type": "number" },
+        "isDemo": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "dataQualitySummary": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "monthKey",
+        "financialYear",
+        "label",
+        "salesRowCount",
+        "returnsRowCount",
+        "salesTaxMode",
+        "returnsTaxMode",
+        "chunkCountSales",
+        "chunkCountReturns",
+        "isDemo",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TransactionChunk": {
+      "title": "TransactionChunk",
+      "description": "Chunked array of raw or normalized sales/return transaction records for a month.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "kind": { "type": "string", "enum": ["sales", "returns"] },
+        "stage": { "type": "string", "enum": ["normalized", "raw"] },
+        "chunkIndex": { "type": "number" },
+        "rows": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "monthKey", "kind", "stage", "chunkIndex", "rows", "createdAt"]
+    },
+    "AnomalyReview": {
+      "title": "AnomalyReview",
+      "description": "Management review status and note for a flagged anomaly.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "anomalyKey": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "anomalyKey", "status", "updatedAt"]
+    },
+    "SavedView": {
+      "title": "SavedView",
+      "description": "Saved custom dashboard filter combination and layout view.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "filters": { "type": "object" },
+        "hiddenKpis": { "type": "array" },
+        "chartTypes": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "filters", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private business settings and profile for an authenticated user."
+    },
+    "/users/{userId}/months/{monthKey}": {
+      "schema": { "$ref": "MonthUpload" },
+      "description": "Monthly upload metadata and data quality summaries."
+    },
+    "/users/{userId}/months/{monthKey}/chunks/{chunkId}": {
+      "schema": { "$ref": "TransactionChunk" },
+      "description": "Raw and normalized transaction record chunks for a month."
+    },
+    "/users/{userId}/anomalyReviews/{reviewId}": {
+      "schema": { "$ref": "AnomalyReview" },
+      "description": "Anomaly review states persisted per user."
+    },
+    "/users/{userId}/savedViews/{viewId}": {
+      "schema": { "$ref": "SavedView" },
+      "description": "Saved custom filter views per user."
+    }
+  }
+}

@@ -1,0 +1,169 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Heritage Executive Report Palette */
+  --color-cream: #F5ECE5;
+  --color-cream-soft: #FAF5F0;
+  --color-cream-border: #E5D5C8;
+  --color-espresso: #5C2E21;
+  --color-espresso-dark: #421F15;
+  --color-forest: #1B4332;
+  --color-forest-dark: #122E22;
+  --color-sage: #2D6A4F;
+  --color-mint: #52B788;
+  --color-terracotta: #B5533E;
+  --color-rust: #8E3B2E;
+  --color-gold: #C48A3A;
+  --color-gold-light: #E8C589;
+  --color-teal-heritage: #2A5C6B;
+  --color-plum: #754668;
+  --color-peach: #F0CEBE;
+  --color-sand: #E8D6C8;
+  --color-ink: #241814;
+  --color-muted-ink: #6E5A51;
+
+  /* Remap standard Tailwind cool slate palette to warm heritage espresso-sand tones
+     so every subtle border, table row, hover, and secondary label stays harmoniously warm. */
+  --color-slate-50: #FAF5F0;
+  --color-slate-100: #F5ECE5;
+  --color-slate-200: #E5D5C8;
+  --color-slate-300: #D6C1B0;
+  --color-slate-400: #9C867B;
+  --color-slate-500: #6E5A51;
+  --color-slate-600: #59443B;
+  --color-slate-700: #4A3128;
+  --color-slate-800: #3A221A;
+  --color-slate-900: #241814;
+  --color-slate-950: #1A100C;
+
+  /* Remap utility semantic palettes to the exact report colors for seamless consistency */
+  --color-emerald-50: #EEF6F1;
+  --color-emerald-100: #D6EBDF;
+  --color-emerald-200: #B5D9C4;
+  --color-emerald-300: #7EC49E;
+  --color-emerald-400: #52B788;
+  --color-emerald-500: #2D6A4F;
+  --color-emerald-600: #2D6A4F;
+  --color-emerald-700: #1B4332;
+  --color-emerald-800: #153627;
+  --color-emerald-900: #122E22;
+
+  --color-teal-50: #EEF4F6;
+  --color-teal-100: #D6E6EB;
+  --color-teal-200: #B0CDD6;
+  --color-teal-300: #79A8B7;
+  --color-teal-400: #4E8696;
+  --color-teal-500: #2A5C6B;
+  --color-teal-600: #2A5C6B;
+  --color-teal-700: #1F4753;
+  --color-teal-800: #1B4332;
+  --color-teal-900: #122E22;
+
+  --color-blue-50: #FAF1EC;
+  --color-blue-100: #F2DFD5;
+  --color-blue-200: #E5C5B5;
+  --color-blue-500: #5C2E21;
+  --color-blue-600: #5C2E21;
+  --color-blue-700: #421F15;
+  --color-blue-800: #421F15;
+
+  --color-indigo-50: #EEF4F6;
+  --color-indigo-100: #D6E6EB;
+  --color-indigo-200: #B0CDD6;
+  --color-indigo-600: #2A5C6B;
+  --color-indigo-700: #1F4753;
+  --color-indigo-800: #1B4332;
+
+  --color-violet-50: #F7F0F5;
+  --color-violet-100: #ECDAE7;
+  --color-violet-200: #D8B7CE;
+  --color-violet-600: #754668;
+  --color-violet-700: #5D3452;
+  --color-violet-800: #48263F;
+
+  --color-rose-50: #FBF1EE;
+  --color-rose-100: #F5DDD7;
+  --color-rose-200: #EBBDB2;
+  --color-rose-300: #DF9888;
+  --color-rose-600: #B5533E;
+  --color-rose-700: #8E3B2E;
+  --color-rose-800: #732C22;
+
+  --color-red-50: #FBF1EE;
+  --color-red-100: #F5DDD7;
+  --color-red-200: #EBBDB2;
+  --color-red-600: #B5533E;
+  --color-red-700: #8E3B2E;
+  --color-red-800: #732C22;
+
+  --color-amber-50: #FBF6EA;
+  --color-amber-100: #F4E7C9;
+  --color-amber-200: #E8C589;
+  --color-amber-500: #C48A3A;
+  --color-amber-600: #A8722B;
+  --color-amber-700: #8A5B1F;
+  --color-amber-800: #6E4615;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #FCF9F6;
+    color: #241814;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    letter-spacing: 0.01em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Signature soft shadow matching the executive PDF report cards */
+.heritage-card {
+  background-color: #F5ECE5;
+  border: 1px solid #E5D5C8;
+  box-shadow: 0 6px 18px rgba(42, 24, 16, 0.07);
+}
+
+.heritage-surface {
+  background-color: #FFFFFF;
+  border: 1px solid #E5D5C8;
+  box-shadow: 0 4px 14px rgba(42, 24, 16, 0.05);
+}
+
+/* Warm heritage scrollbars for data tables */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #FAF5F0;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D6C1B0;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9C867B;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Sales Intelligence Dashboard",
+  "description": "Enterprise GST-accurate Sales Intelligence & Business Analytics Platform with Excel upload, cohort return analysis, AI management insights, and executive PDF reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -575,6 +575,10 @@ function DashboardApp() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ businessContext: buildAiContext() }),
       });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('AI insights require the backend server and are unavailable on static hosting (such as GitHub Pages).');
+      }
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || 'Failed to generate AI insights.');
       setAiInsights(data as AiInsightsPayload);
@@ -605,6 +609,10 @@ function DashboardApp() {
           businessContext: buildAiContext(),
         }),
       });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('AI Q&A requires the backend server and is unavailable on static hosting (such as GitHub Pages).');
+      }
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || 'Failed to answer question.');
       setChatMessages((prev) => [

@@ -11,6 +11,7 @@ import type {
   UserSettings,
 } from '../types/sales';
 import { formatINR, formatNumber, formatPercent } from './format';
+import { computeFyMonthlyBenchmark } from './fyBenchmark';
 import { INDIA_STATES, getStateZone, type IndiaZone } from './indiaGeo';
 
 export interface PdfSectionOption {
@@ -20,13 +21,33 @@ export interface PdfSectionOption {
   defaultEnabled: boolean;
 }
 
+export interface PdfReportOptions {
+  showFyAvgBenchmarks: boolean;
+  includeMetricTables: boolean;
+  includeTakeaways: boolean;
+  includeDataQualityNotes: boolean;
+  preparedBy?: string;
+}
+
+export const DEFAULT_PDF_OPTIONS: PdfReportOptions = {
+  showFyAvgBenchmarks: true,
+  includeMetricTables: true,
+  includeTakeaways: true,
+  includeDataQualityNotes: true,
+  preparedBy: '',
+};
+
 export const PDF_SECTIONS: PdfSectionOption[] = [
   { id: 'overview', label: '1. Executive Overview', description: 'KPI cards, weekday sales bars & average order value trend', defaultEnabled: true },
-  { id: 'india_map', label: '2. India Map & State Analysis', description: 'Color-coded India map, Sales vs Returns donut & top states', defaultEnabled: true },
-  { id: 'trends_waterfall', label: '3. Revenue Flow & Monthly Trends', description: 'Signed consolidation waterfall, monthly combo chart & zone ring', defaultEnabled: true },
-  { id: 'hsn_gst', label: '4. HSN Mix, GST Slabs & Tax Card', description: 'GST slab pie visual, HSN bars & compact tax summary', defaultEnabled: true },
-  { id: 'returns_risk', label: '5. Returns & Risk Bubble Matrix', description: 'Interactive-style bubble matrix, top return bars & quick flags', defaultEnabled: true },
-  { id: 'insights_health', label: '6. Health Radar & Conclusions', description: '5-axis radar chart, concentration arcs & crisp action cards', defaultEnabled: true },
+  { id: 'vs_fy_avg', label: '2. Month vs FY Monthly Average', description: 'Annual mean benchmark cards, diverging variance chart & metric table', defaultEnabled: true },
+  { id: 'india_map', label: '3. India Map & State Analysis', description: 'Color-coded India map, Sales vs Returns donut & top states', defaultEnabled: true },
+  { id: 'trends_waterfall', label: '4. Revenue Flow & Monthly Trends', description: 'Signed consolidation waterfall, monthly combo chart & zone ring', defaultEnabled: true },
+  { id: 'regional_zones', label: '5. Regional Zone & State Share', description: 'Zone revenue ranking, return-rate comparison & leading states by zone', defaultEnabled: true },
+  { id: 'weekday_velocity', label: '6. Weekday Demand & AOV Velocity', description: 'Order count, net revenue, AOV curve & weekday vs weekend split', defaultEnabled: true },
+  { id: 'hsn_gst', label: '7. HSN Mix, GST Slabs & Tax Card', description: 'GST slab pie visual, HSN bars & compact tax summary', defaultEnabled: true },
+  { id: 'product_leaders', label: '8. Top Products & High-Return SKUs', description: 'Leading revenue SKUs, highest return-rate SKUs & compact matrix', defaultEnabled: true },
+  { id: 'returns_risk', label: '9. Returns & Risk Bubble Matrix', description: 'Risk bubble matrix, top return bars & quick flags', defaultEnabled: true },
+  { id: 'insights_health', label: '10. Health Radar & Conclusions', description: '5-axis radar chart, concentration arcs & crisp action cards', defaultEnabled: true },
 ];
 
 export interface PdfReportInput {
@@ -35,6 +56,7 @@ export interface PdfReportInput {
   prevPeriodLabel: string;
   isDemoIncluded: boolean;
   enabledSections: string[];
+  options?: PdfReportOptions;
   current: PeriodMetrics;
   previous: PeriodMetrics | null;
   sales: SalesRecord[];
@@ -50,6 +72,10 @@ export interface PdfReportInput {
   concentration: ConcentrationAnalysis;
   observations: string[];
   aiInsights: AiInsightsPayload | null;
+}
+
+function getOpts(input: PdfReportInput): PdfReportOptions {
+  return { ...DEFAULT_PDF_OPTIONS, ...(input.options || {}) };
 }
 
 // ========================================================
@@ -219,7 +245,25 @@ function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: number, ma
   return lines;
 }
 
-function drawSlideFooter(ctx: CanvasRenderingContext2D, company: string, period: string, pageNum: number, totalPages: number, isDemo: boolean) {
+const NUMIQ_LOGO_SRC = './assets/aistudio/Minimalist_NUMIQ_Logo_in_Green_and_Gold_2d71d532.png';
+
+function resolveBrandName(name?: string): string {
+  const trimmed = (name || '').trim();
+  if (!trimmed || /^(your business name|my business|sales intelligence)$/i.test(trimmed)) {
+    return 'NUMIQ';
+  }
+  return trimmed;
+}
+
+function drawSlideFooter(
+  ctx: CanvasRenderingContext2D,
+  company: string,
+  period: string,
+  pageNum: number,
+  totalPages: number,
+  isDemo: boolean,
+  extra?: { preparedBy?: string; dataQualityNote?: string }
+) {
   ctx.save();
   // Bottom forest accent bar
   ctx.fillStyle = THEME.forest;
@@ -227,16 +271,31 @@ function drawSlideFooter(ctx: CanvasRenderingContext2D, company: string, period:
   ctx.fillStyle = THEME.muted;
   ctx.font = `500 13px ${FONT_SANS}`;
   ctx.textAlign = 'left';
-  ctx.fillText(
-    `${company}  ·  Executive Sales Intelligence  ·  ${period}${isDemo ? '  ·  DEMO DATA' : ''}`,
-    44,
-    SLIDE_H - 16
-  );
+  const prep = extra?.preparedBy?.trim() ? `  ·  Prepared by ${extra.preparedBy.trim()}` : '';
+  const brandLabel = company.toUpperCase() === 'NUMIQ' ? 'NUMIQ' : `${company}  ·  NUMIQ`;
+  const leftText = `${brandLabel}  ·  ${period}${prep}${isDemo ? '  ·  DEMO DATA' : ''}`;
+  ctx.fillText(truncateText(ctx, leftText, SLIDE_W - 360), 44, SLIDE_H - 16);
+  if (extra?.dataQualityNote) {
+    ctx.textAlign = 'center';
+    ctx.font = `500 11.5px ${FONT_SANS}`;
+    ctx.fillStyle = '#755E53';
+    ctx.fillText(truncateText(ctx, extra.dataQualityNote, 480), SLIDE_W - 320, SLIDE_H - 16);
+  }
   ctx.textAlign = 'right';
   ctx.font = `600 13px ${FONT_SANS}`;
   ctx.fillStyle = THEME.espresso;
   ctx.fillText(`Slide ${pageNum} / ${totalPages}`, SLIDE_W - 44, SLIDE_H - 16);
   ctx.restore();
+}
+
+function buildFooterExtra(input: PdfReportInput) {
+  const opts = getOpts(input);
+  const neg = input.current.salesNegativeCount + input.current.returnsNegativeCount;
+  const clamped = input.current.salesClampedDateCount + input.current.returnsClampedDateCount;
+  const dq = opts.includeDataQualityNotes
+    ? `Audit: ${neg} signed adj · ${clamped} date-aligned`
+    : undefined;
+  return { preparedBy: opts.preparedBy, dataQualityNote: dq };
 }
 
 function drawCardTitle(ctx: CanvasRenderingContext2D, title: string, cx: number, y: number, color = THEME.espressoDark, size = 19) {
@@ -371,26 +430,41 @@ function computeZoneTotals(states: ContributorRow[]) {
 async function drawSlideOverview(input: PdfReportInput, pageNum: number, totalPages: number): Promise<string> {
   const { canvas, ctx } = createSlideCanvas();
   const { settings, periodLabel, current, previous, sales, observations, isDemoIncluded } = input;
-  const company = (settings.companyName || 'SALES INTELLIGENCE').trim();
+  const company = resolveBrandName(settings.companyName);
 
   // Top Masthead Card
   drawCard(ctx, 42, 32, SLIDE_W - 84, 118, { fill: THEME.cream, radius: 22, shadow: true });
 
-  // Optional uploaded logo inside masthead
-  if (settings.logoDataUrl && settings.logoDataUrl.startsWith('data:image/')) {
-    try {
-      const img = await loadImage(settings.logoDataUrl);
-      ctx.save();
-      ctx.drawImage(img, 76, 51, 80, 80);
-      ctx.restore();
-    } catch {
-      // ignore invalid image
-    }
+  // Optional uploaded logo or default NUMIQ logo inside masthead
+  const logoSrc = settings.logoDataUrl && settings.logoDataUrl.startsWith('data:image/')
+    ? settings.logoDataUrl
+    : NUMIQ_LOGO_SRC;
+  let hasLogo = false;
+  try {
+    const img = await loadImage(logoSrc);
+    const boxW = 132;
+    const boxH = 86;
+    const bx = 66;
+    const by = 48;
+    const scale = Math.min(boxW / img.width, boxH / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    ctx.save();
+    roundRectPath(ctx, bx, by, boxW, boxH, 12);
+    ctx.fillStyle = '#FDF8EE';
+    ctx.fill();
+    ctx.strokeStyle = THEME.creamBorder;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.drawImage(img, bx + (boxW - dw) / 2, by + (boxH - dh) / 2, dw, dh);
+    ctx.restore();
+    hasLogo = true;
+  } catch {
+    hasLogo = false;
   }
 
-  const hasLogo = Boolean(settings.logoDataUrl && settings.logoDataUrl.startsWith('data:image/'));
-  const mastheadMaxW = hasLogo ? SLIDE_W - 360 : SLIDE_W - 180;
-  const mastheadCenterX = hasLogo ? SLIDE_W / 2 + 24 : SLIDE_W / 2;
+  const mastheadMaxW = hasLogo ? SLIDE_W - 420 : SLIDE_W - 180;
+  const mastheadCenterX = hasLogo ? SLIDE_W / 2 + 44 : SLIDE_W / 2;
   const titleText = company.toUpperCase().slice(0, 28);
   let titleSize = 60;
   let titleSpacing = 8;
@@ -434,9 +508,9 @@ async function drawSlideOverview(input: PdfReportInput, pageNum: number, totalPa
     { label: 'Sales Returns', val: formatINR(current.returnInvoice, current.returnInvoice >= 1e7), sub: `${current.returnTxnCount} credit notes`, color: THEME.terracotta },
     { label: 'Total Orders / Invoices', val: formatNumber(current.salesInvoiceCount), sub: `Avg ${formatINR(current.avgInvoiceValue, false)} / inv`, color: THEME.teal },
     { label: 'Net Units Sold', val: formatNumber(current.netQty), sub: `${formatNumber(current.grossQty)} sold · ${formatNumber(current.returnQty)} ret`, color: THEME.gold },
-    { label: 'Return Rate (%)', val: formatPercent(current.periodReturnPct), sub: current.cohortReturnPct !== null ? `Cohort: ${formatPercent(current.cohortReturnPct)}` : 'Period return ratio', color: THEME.terracotta },
-    { label: 'Output GST (Sales)', val: formatINR(current.grossGst, current.grossGst >= 1e7), sub: 'Tax collected on sales', color: THEME.espresso },
-    { label: 'GST Reversed (Returns)', val: formatINR(current.returnGst, current.returnGst >= 1e7), sub: 'Credit note tax reversal', color: THEME.rust },
+    { label: 'Return Rate (%)', val: formatPercent(current.periodReturnPct), sub: current.cohortReturnPct !== null ? `Matched: ${formatPercent(current.cohortReturnPct)}` : 'Period return ratio', color: THEME.terracotta },
+    { label: 'Net Taxable Value', val: formatINR(current.netTaxable, current.netTaxable >= 1e7), sub: 'After returns & adjustments', color: THEME.espresso },
+    { label: 'TCS Value (0.5%)', val: formatINR(current.netTaxable * 0.005, current.netTaxable * 0.005 >= 1e7), sub: 'Net Taxable × 0.5% (Meesho)', color: THEME.gold },
     { label: 'Net GST Liability', val: formatINR(current.netGst, current.netGst >= 1e7), sub: current.salesClampedDateCount + current.returnsClampedDateCount > 0 ? `${current.salesClampedDateCount + current.returnsClampedDateCount} dates aligned` : 'Net tax balance', color: THEME.teal },
     { label: 'Net Sales Realized', val: formatINR(current.netInvoice, current.netInvoice >= 1e7), sub: pctDiff(current.netInvoice, previous?.netInvoice) || 'Gross minus Returns', highlight: true },
   ];
@@ -582,9 +656,12 @@ async function drawSlideOverview(input: PdfReportInput, pageNum: number, totalPa
       ? `${current.salesNegativeCount + current.returnsNegativeCount} negative adjustment lines consolidated cleanly in-register.`
       : `Return ratio stands at ${formatPercent(current.periodReturnPct)} (${formatNumber(current.returnQty)} units returned).`,
   ];
-  drawQuickTakeawayStrip(ctx, 42, chartY + chartH + 22, SLIDE_W - 84, 72, takeaways);
+  const opts = getOpts(input);
+  if (opts.includeTakeaways) {
+    drawQuickTakeawayStrip(ctx, 42, chartY + chartH + 22, SLIDE_W - 84, 72, takeaways);
+  }
 
-  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded);
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
   return canvas.toDataURL('image/jpeg', 0.92);
 }
 
@@ -594,7 +671,7 @@ async function drawSlideOverview(input: PdfReportInput, pageNum: number, totalPa
 function drawSlideIndiaMap(input: PdfReportInput, pageNum: number, totalPages: number): string {
   const { canvas, ctx } = createSlideCanvas();
   const { settings, periodLabel, current, states, isDemoIncluded } = input;
-  const company = (settings.companyName || 'SALES INTELLIGENCE').trim();
+  const company = resolveBrandName(settings.companyName);
 
   drawBanner(ctx, 42, 32, SLIDE_W - 84, 62, 'STATE-WISE & INDIA MAP ANALYSIS', THEME.forest, '#EEF6F1', 26);
 
@@ -914,13 +991,15 @@ function drawSlideIndiaMap(input: PdfReportInput, pageNum: number, totalPages: n
   // Compact Insight Strip
   const topState = states[0];
   const worstRetState = [...states].filter((s) => s.grossInvoice > 10000).sort((a, b) => b.periodReturnPct - a.periodReturnPct)[0];
-  drawQuickTakeawayStrip(ctx, 42, bY + bH + 18, SLIDE_W - 84, 62, [
-    topState ? `${topState.label} leads revenue with ${formatINR(topState.netInvoice, true)} (${formatPercent(topState.contributionPct, false, 1)} share).` : 'No state sales yet.',
-    worstRetState ? `Highest return ratio: ${worstRetState.label} at ${formatPercent(worstRetState.periodReturnPct, false, 1)}.` : 'Return rates evenly balanced.',
-    `${states.length} active States & UTs contributing across the period.`,
-  ]);
+  if (getOpts(input).includeTakeaways) {
+    drawQuickTakeawayStrip(ctx, 42, bY + bH + 18, SLIDE_W - 84, 62, [
+      topState ? `${topState.label} leads revenue with ${formatINR(topState.netInvoice, true)} (${formatPercent(topState.contributionPct, false, 1)} share).` : 'No state sales yet.',
+      worstRetState ? `Highest return ratio: ${worstRetState.label} at ${formatPercent(worstRetState.periodReturnPct, false, 1)}.` : 'Return rates evenly balanced.',
+      `${states.length} active States & UTs contributing across the period.`,
+    ]);
+  }
 
-  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded);
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
   return canvas.toDataURL('image/jpeg', 0.92);
 }
 
@@ -930,7 +1009,7 @@ function drawSlideIndiaMap(input: PdfReportInput, pageNum: number, totalPages: n
 function drawSlideTrendsWaterfall(input: PdfReportInput, pageNum: number, totalPages: number): string {
   const { canvas, ctx } = createSlideCanvas();
   const { settings, periodLabel, current, monthlySeries, states, isDemoIncluded } = input;
-  const company = (settings.companyName || 'SALES INTELLIGENCE').trim();
+  const company = resolveBrandName(settings.companyName);
 
   drawBanner(ctx, 42, 32, SLIDE_W - 84, 62, 'REVENUE FLOW  ·  MONTHLY MOMENTUM  ·  ZONES', THEME.espresso, '#F8F1EA', 25);
 
@@ -1022,6 +1101,12 @@ function drawSlideTrendsWaterfall(input: PdfReportInput, pageNum: number, totalP
     ctx.restore();
   }
 
+  const opts = getOpts(input);
+  const fyAvgNet =
+    opts.showFyAvgBenchmarks && monthlySeries.length >= 2
+      ? computeFyMonthlyBenchmark(monthlySeries)?.avg.netInvoice ?? null
+      : null;
+
   ms.forEach((m, i) => {
     const cx = mx + i * mSlot + mSlot / 2;
     const hG = Math.max(5, (Math.max(0, m.grossInvoice) / mMax) * mh);
@@ -1042,6 +1127,30 @@ function drawSlideTrendsWaterfall(input: PdfReportInput, pageNum: number, totalP
     ctx.fillText(`${m.returnPct.toFixed(0)}% ret`, cx, my + mh + 36);
     ctx.restore();
   });
+
+  if (fyAvgNet !== null && fyAvgNet > 0 && ms.length > 0) {
+    const avgY = my + mh - Math.min(mh - 6, (fyAvgNet / mMax) * mh);
+    ctx.save();
+    ctx.strokeStyle = THEME.gold;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(mx, avgY);
+    ctx.lineTo(mx + mw, avgY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    roundRectPath(ctx, mx + mw - 148, avgY - 22, 146, 20, 5);
+    ctx.fillStyle = '#FFFDFB';
+    ctx.fill();
+    ctx.strokeStyle = THEME.gold;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#8A5B1F';
+    ctx.font = `700 11px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(`FY Avg Net: ${fmtShortINR(fyAvgNet)}`, mx + mw - 75, avgY - 8);
+    ctx.restore();
+  }
 
   // Bottom Row: Left = Regional Zone Donut | Right = 3 Quick Insight Cards
   const botY = 578;
@@ -1127,7 +1236,7 @@ function drawSlideTrendsWaterfall(input: PdfReportInput, pageNum: number, totalP
     { accentColor: THEME.gold }
   );
 
-  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded);
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
   return canvas.toDataURL('image/jpeg', 0.92);
 }
 
@@ -1137,7 +1246,7 @@ function drawSlideTrendsWaterfall(input: PdfReportInput, pageNum: number, totalP
 function drawSlideHsnGst(input: PdfReportInput, pageNum: number, totalPages: number): string {
   const { canvas, ctx } = createSlideCanvas();
   const { settings, periodLabel, current, hsns, gstSlabs, isDemoIncluded } = input;
-  const company = (settings.companyName || 'SALES INTELLIGENCE').trim();
+  const company = resolveBrandName(settings.companyName);
 
   drawBanner(ctx, 42, 32, SLIDE_W - 84, 62, 'HSN MIX, GST SLABS & TAX RECONCILIATION', THEME.forest, '#EEF6F1', 25);
 
@@ -1303,7 +1412,7 @@ function drawSlideHsnGst(input: PdfReportInput, pageNum: number, totalPages: num
   ctx.fillText(formatINR(current.netInvoice, false), trX + trW - 24, totY + (blY + blH - totY) / 2 + 7);
   ctx.restore();
 
-  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded);
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
   return canvas.toDataURL('image/jpeg', 0.92);
 }
 
@@ -1313,7 +1422,7 @@ function drawSlideHsnGst(input: PdfReportInput, pageNum: number, totalPages: num
 function drawSlideReturnsRisk(input: PdfReportInput, pageNum: number, totalPages: number): string {
   const { canvas, ctx } = createSlideCanvas();
   const { settings, periodLabel, current, products, hsns, isDemoIncluded } = input;
-  const company = (settings.companyName || 'SALES INTELLIGENCE').trim();
+  const company = resolveBrandName(settings.companyName);
 
   drawBanner(ctx, 42, 32, SLIDE_W - 84, 62, 'RETURN INTELLIGENCE & RISK MATRIX', THEME.espresso, '#F8F1EA', 25);
 
@@ -1459,7 +1568,7 @@ function drawSlideReturnsRisk(input: PdfReportInput, pageNum: number, totalPages
   const qW = (SLIDE_W - 84 - qGap * 3) / 4;
   const qCards = [
     { lbl: 'CONSOLIDATED RETURNS', val: formatINR(current.returnInvoice, current.returnInvoice >= 1e7), sub: `Pos ${fmtShortINR(current.returnsPositiveValue)} + Rev ${fmtShortINR(current.returnsNegativeValue)}`, color: THEME.terracotta },
-    { lbl: 'COHORT RETURN %', val: current.cohortReturnPct !== null ? formatPercent(current.cohortReturnPct) : 'N/A', sub: `Matched: ${fmtShortINR(current.cohortMatchedReturns)}`, color: THEME.forest },
+    { lbl: 'MATCHED RETURN %', val: current.cohortReturnPct !== null ? formatPercent(current.cohortReturnPct) : 'N/A', sub: `Matched: ${fmtShortINR(current.cohortMatchedReturns)}`, color: THEME.forest },
     { lbl: 'UNMATCHED PRIOR RET.', val: fmtShortINR(current.unmatchedReturns), sub: 'From earlier non-uploaded months', color: THEME.gold },
     { lbl: 'HIGH-RISK ITEMS (≥14%)', val: `${hsns.filter((h) => h.periodReturnPct >= 14).length} HSNs`, sub: 'Review quality & transit packaging', color: THEME.espresso },
   ];
@@ -1467,13 +1576,15 @@ function drawSlideReturnsRisk(input: PdfReportInput, pageNum: number, totalPages
     drawKpiTile(ctx, 42 + i * (qW + qGap), qY, qW, qH, qc.lbl, qc.val, qc.sub, { accentColor: qc.color });
   });
 
-  drawQuickTakeawayStrip(ctx, 42, qY + qH + 22, SLIDE_W - 84, 72, [
-    topRetProd[0] ? `${topRetProd[0].label} accounts for the largest return value (${fmtShortINR(topRetProd[0].returnInvoice)}).` : 'Return distribution is currently low across categories.',
-    current.cohortReturnPct !== null ? `Same-period matched cohort return rate stands at ${formatPercent(current.cohortReturnPct)}.` : 'Upload prior months to link historical credit notes to invoices.',
-    `Focus QA & packaging reviews on the ${hsns.filter((h) => h.periodReturnPct >= 14).length} HSN code(s) exceeding 14% return ratio.`,
-  ]);
+  if (getOpts(input).includeTakeaways) {
+    drawQuickTakeawayStrip(ctx, 42, qY + qH + 22, SLIDE_W - 84, 72, [
+      topRetProd[0] ? `${topRetProd[0].label} accounts for the largest return value (${fmtShortINR(topRetProd[0].returnInvoice)}).` : 'Return distribution is currently low across categories.',
+      current.cohortReturnPct !== null ? `Return rate linked to same-period orders stands at ${formatPercent(current.cohortReturnPct)}.` : 'Upload prior months to link earlier returns to original orders.',
+      `Focus QA & packaging reviews on the ${hsns.filter((h) => h.periodReturnPct >= 14).length} HSN code(s) exceeding 14% return ratio.`,
+    ]);
+  }
 
-  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded);
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
   return canvas.toDataURL('image/jpeg', 0.92);
 }
 
@@ -1483,7 +1594,7 @@ function drawSlideReturnsRisk(input: PdfReportInput, pageNum: number, totalPages
 function drawSlideInsightsHealth(input: PdfReportInput, pageNum: number, totalPages: number): string {
   const { canvas, ctx } = createSlideCanvas();
   const { settings, periodLabel, healthScore, concentration, observations, aiInsights, isDemoIncluded } = input;
-  const company = (settings.companyName || 'SALES INTELLIGENCE').trim();
+  const company = resolveBrandName(settings.companyName);
 
   drawBanner(ctx, 42, 32, SLIDE_W - 84, 62, 'PERFORMANCE INDEX  ·  EXECUTIVE CONCLUSIONS', THEME.forest, '#EEF6F1', 25);
 
@@ -1672,7 +1783,600 @@ function drawSlideInsightsHealth(input: PdfReportInput, pageNum: number, totalPa
     });
   });
 
-  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded);
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+// ========================================================
+// NEW SLIDE: MONTH VS CURRENT FY MONTHLY AVERAGE
+// ========================================================
+function drawSlideVsFyAvg(input: PdfReportInput, pageNum: number, totalPages: number): string {
+  const { canvas, ctx } = createSlideCanvas();
+  const { settings, periodLabel, monthlySeries, isDemoIncluded } = input;
+  const opts = getOpts(input);
+  const company = resolveBrandName(settings.companyName);
+  const bm = computeFyMonthlyBenchmark(monthlySeries);
+
+  drawBanner(ctx, 42, 32, SLIDE_W - 84, 62, bm ? `${bm.fyLabel} MONTHLY AVERAGE BENCHMARK` : 'MONTHLY AVERAGE BENCHMARK', THEME.forest, '#EEF6F1', 25);
+
+  if (!bm) {
+    drawCard(ctx, 42, 128, SLIDE_W - 84, 880, { fill: THEME.cream, radius: 28, shadow: true });
+    ctx.save();
+    ctx.fillStyle = THEME.muted;
+    ctx.font = `600 22px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Upload at least one month of data to compute FY monthly averages.', SLIDE_W / 2, 540);
+    ctx.restore();
+    drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
+    return canvas.toDataURL('image/jpeg', 0.92);
+  }
+
+  const pctDelta = (t: number, a: number) => (a > 0 ? ((t - a) / a) * 100 : 0);
+  const netDelta = pctDelta(bm.target.netInvoice, bm.avg.netInvoice);
+  const grossDelta = pctDelta(bm.target.grossInvoice, bm.avg.grossInvoice);
+  const retDelta = pctDelta(bm.target.returnInvoice, bm.avg.returnInvoice);
+  const invDelta = pctDelta(bm.target.invoiceCount, bm.avg.invoiceCount);
+
+  // 4 Top Variance KPI Tiles
+  const kGap = 20;
+  const kW = (SLIDE_W - 84 - kGap * 3) / 4;
+  drawKpiTile(ctx, 42, 114, kW, 126, `${bm.targetLabel} Net vs Avg`, `${netDelta >= 0 ? '+' : ''}${netDelta.toFixed(1)}%`, `${fmtShortINR(bm.target.netInvoice)} vs ${fmtShortINR(bm.avg.netInvoice)} avg`, { highlight: true });
+  drawKpiTile(ctx, 42 + (kW + kGap), 114, kW, 126, 'Gross Sales vs FY Avg', `${grossDelta >= 0 ? '+' : ''}${grossDelta.toFixed(1)}%`, `${fmtShortINR(bm.target.grossInvoice)} vs ${fmtShortINR(bm.avg.grossInvoice)} avg`, { accentColor: grossDelta >= 0 ? THEME.sage : THEME.terracotta });
+  drawKpiTile(ctx, 42 + 2 * (kW + kGap), 114, kW, 126, 'Returns vs FY Avg', `${retDelta >= 0 ? '+' : ''}${retDelta.toFixed(1)}%`, `${fmtShortINR(bm.target.returnInvoice)} vs ${fmtShortINR(bm.avg.returnInvoice)} avg`, { accentColor: retDelta >= 0 ? THEME.sage : THEME.terracotta, valueColor: retDelta >= 0 ? THEME.forest : THEME.rust });
+  drawKpiTile(ctx, 42 + 3 * (kW + kGap), 114, kW, 126, 'Invoices vs FY Avg', `${invDelta >= 0 ? '+' : ''}${invDelta.toFixed(1)}%`, `${formatNumber(bm.target.invoiceCount)} vs ${formatNumber(Math.round(bm.avg.invoiceCount))} avg`, { accentColor: THEME.gold });
+
+  // Middle Left: Diverging % Variance Bar Chart
+  const chartH = opts.includeMetricTables ? 420 : 660;
+  const cW = 940;
+  drawCard(ctx, 42, 264, cW, chartH, { fill: THEME.cream, radius: 28, shadow: true });
+  drawCardTitle(ctx, `Net Sales % Variance vs ${bm.fyLabel} Monthly Average`, 42 + cW / 2, 304, THEME.espressoDark, 17);
+
+  const rows = bm.varianceRows;
+  const maxAbs = Math.max(15, ...rows.map((r) => Math.abs(r.deltaNetPct))) * 1.2;
+  const bx = 96;
+  const by = 344;
+  const bw = cW - 108;
+  const bh = chartH - 134;
+  const zeroY = by + bh / 2;
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(92,46,33,0.18)';
+  ctx.setLineDash([5, 5]);
+  [-1, -0.5, 0.5, 1].forEach((f) => {
+    const yy = zeroY - (f * bh) / 2;
+    ctx.beginPath();
+    ctx.moveTo(bx, yy);
+    ctx.lineTo(bx + bw, yy);
+    ctx.stroke();
+    ctx.fillStyle = THEME.muted;
+    ctx.font = `600 11px ${FONT_SANS}`;
+    ctx.textAlign = 'right';
+    const pctVal = f * maxAbs;
+    ctx.fillText(`${pctVal >= 0 ? '+' : ''}${pctVal.toFixed(0)}%`, bx - 10, yy + 4);
+  });
+  ctx.setLineDash([]);
+  ctx.strokeStyle = THEME.espressoDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(bx, zeroY);
+  ctx.lineTo(bx + bw, zeroY);
+  ctx.stroke();
+  ctx.restore();
+
+  const slot = bw / Math.max(1, rows.length);
+  const barW = Math.min(54, slot * 0.62);
+  rows.forEach((r, i) => {
+    const cx = bx + i * slot + slot / 2;
+    const hPx = Math.max(4, (Math.abs(r.deltaNetPct) / maxAbs) * (bh / 2 - 12));
+    const yTop = r.deltaNetPct >= 0 ? zeroY - hPx : zeroY;
+    ctx.save();
+    roundRectPath(ctx, cx - barW / 2, yTop, barW, hPx, 6);
+    ctx.fillStyle = r.aboveAvg ? (r.isSelected ? THEME.forest : THEME.mint) : (r.isSelected ? THEME.rust : THEME.terracotta);
+    ctx.fill();
+    if (r.isSelected) {
+      ctx.strokeStyle = THEME.espressoDark;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+    ctx.fillStyle = THEME.ink;
+    ctx.font = `700 11.5px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(`${r.deltaNetPct >= 0 ? '+' : ''}${r.deltaNetPct.toFixed(1)}%`, cx, r.deltaNetPct >= 0 ? yTop - 8 : yTop + hPx + 15);
+    ctx.fillStyle = r.isSelected ? THEME.espressoDark : THEME.muted;
+    ctx.font = `${r.isSelected ? 700 : 600} 11.5px ${FONT_SANS}`;
+    ctx.fillText(r.label.replace('20', "'"), cx, by + bh + 22);
+    ctx.restore();
+  });
+
+  // Middle Right: 3 Summary Cards (Peak, Low, Annualized Run-Rate)
+  const rx = 42 + cW + 24;
+  const rw = SLIDE_W - 42 - rx;
+  const rCardH = (chartH - 32) / 3;
+  drawKpiTile(ctx, rx, 264, rw, rCardH, `Peak Month (${bm.fyLabel})`, bm.peakMonth ? `${bm.peakMonth.label} · ${fmtShortINR(bm.peakMonth.netInvoice)}` : 'N/A', `${bm.monthsAboveAvg} of ${bm.monthCount} months above avg`, { accentColor: THEME.forest });
+  drawKpiTile(ctx, rx, 264 + rCardH + 16, rw, rCardH, `Lowest Month (${bm.fyLabel})`, bm.lowMonth ? `${bm.lowMonth.label} · ${fmtShortINR(bm.lowMonth.netInvoice)}` : 'N/A', bm.selectedRank !== null ? `${bm.targetLabel} ranks #${bm.selectedRank} of ${bm.monthCount}` : 'FY baseline floor', { accentColor: THEME.terracotta, valueColor: THEME.rust });
+  drawKpiTile(ctx, rx, 264 + 2 * (rCardH + 16), rw, rCardH, 'Annualized Net Run-Rate', fmtShortINR(bm.avg.netInvoice * 12), `12 × ${bm.fyLabel} avg (${bm.monthCount} mo loaded)`, { accentColor: THEME.gold });
+
+  // Optional Compact Metric Benchmark Table
+  if (opts.includeMetricTables) {
+    const tY = 708;
+    const tH = opts.includeTakeaways ? 286 : 366;
+    drawCard(ctx, 42, tY, SLIDE_W - 84, tH, { fill: '#FFFFFF', border: THEME.forestDark, radius: 14, shadow: true });
+    ctx.save();
+    roundRectPath(ctx, 42, tY, SLIDE_W - 84, 44, 12);
+    ctx.fillStyle = THEME.forest;
+    ctx.fill();
+    ctx.fillRect(42, tY + 26, SLIDE_W - 84, 18);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 13px ${FONT_SERIF}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('METRIC BENCHMARK', 64, tY + 27);
+    ctx.textAlign = 'right';
+    ctx.fillText(bm.targetLabel.toUpperCase(), 760, tY + 27);
+    ctx.fillText(`${bm.fyLabel} MONTHLY AVG (${bm.monthCount} MO)`, 1080, tY + 27);
+    ctx.fillText('VARIANCE', 1320, tY + 27);
+    ctx.textAlign = 'center';
+    ctx.fillText('STATUS', 1465, tY + 27);
+    ctx.restore();
+
+    const mRows = [
+      { lbl: 'Gross Sales (Inc. GST)', a: bm.target.grossInvoice, b: bm.avg.grossInvoice, hiGood: true, fmt: 'inr' },
+      { lbl: 'Sales Returns (Credit Notes)', a: bm.target.returnInvoice, b: bm.avg.returnInvoice, hiGood: false, fmt: 'inr' },
+      { lbl: 'Net Sales Realized', a: bm.target.netInvoice, b: bm.avg.netInvoice, hiGood: true, fmt: 'inr' },
+      { lbl: 'Net Taxable Turnover', a: bm.target.netTaxable, b: bm.avg.netTaxable, hiGood: true, fmt: 'inr' },
+      { lbl: 'Net GST Liability', a: bm.target.netGst, b: bm.avg.netGst, hiGood: true, fmt: 'inr' },
+      { lbl: 'Return Rate %', a: bm.target.returnPct, b: bm.avg.returnPct, hiGood: false, fmt: 'pct' },
+      { lbl: 'Average Invoice Value (AOV)', a: bm.target.aov, b: bm.avg.aov, hiGood: true, fmt: 'inr' },
+    ];
+    const rowH = (tH - 44) / mRows.length;
+    mRows.forEach((mr, i) => {
+      const ry = tY + 44 + i * rowH;
+      const isAbove = Math.abs(mr.a - mr.b) < 0.01 ? null : mr.a > mr.b;
+      const varTxt = mr.fmt === 'pct'
+        ? `${mr.a - mr.b >= 0 ? '+' : ''}${(mr.a - mr.b).toFixed(2)} pp`
+        : `${pctDelta(mr.a, mr.b) >= 0 ? '+' : ''}${pctDelta(mr.a, mr.b).toFixed(1)}%`;
+      ctx.save();
+      ctx.fillStyle = i % 2 === 0 ? THEME.creamSoft : '#FFFFFF';
+      ctx.fillRect(43, ry, SLIDE_W - 86, rowH);
+      ctx.strokeStyle = THEME.creamBorder;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(42, ry + rowH);
+      ctx.lineTo(SLIDE_W - 42, ry + rowH);
+      ctx.stroke();
+
+      ctx.fillStyle = THEME.ink;
+      ctx.font = `600 13px ${FONT_SANS}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(mr.lbl, 64, ry + rowH / 2 + 4);
+      ctx.textAlign = 'right';
+      ctx.font = `700 13px ${FONT_SANS}`;
+      ctx.fillText(mr.fmt === 'pct' ? formatPercent(mr.a) : formatINR(mr.a, false), 760, ry + rowH / 2 + 4);
+      ctx.fillStyle = THEME.muted;
+      ctx.font = `500 13px ${FONT_SANS}`;
+      ctx.fillText(mr.fmt === 'pct' ? formatPercent(mr.b) : formatINR(mr.b, false), 1080, ry + rowH / 2 + 4);
+      ctx.fillStyle = isAbove === null ? THEME.muted : isAbove ? THEME.forest : THEME.rust;
+      ctx.font = `700 13px ${FONT_SANS}`;
+      ctx.fillText(varTxt, 1320, ry + rowH / 2 + 4);
+
+      const badgeFill = isAbove === null ? THEME.sand : isAbove ? '#E3F1E9' : '#FBEAE6';
+      const badgeInk = isAbove === null ? THEME.espressoDark : isAbove ? THEME.forest : THEME.rust;
+      roundRectPath(ctx, 1408, ry + rowH / 2 - 11, 114, 22, 11);
+      ctx.fillStyle = badgeFill;
+      ctx.fill();
+      ctx.fillStyle = badgeInk;
+      ctx.font = `700 10.5px ${FONT_SANS}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(isAbove === null ? 'ON AVG' : isAbove ? 'ABOVE AVG' : 'BELOW AVG', 1465, ry + rowH / 2 + 3.5);
+      ctx.restore();
+    });
+  }
+
+  if (opts.includeTakeaways) {
+    const ty = opts.includeMetricTables ? 1012 : 950;
+    drawQuickTakeawayStrip(ctx, 42, ty, SLIDE_W - 84, 68, [
+      `${bm.targetLabel} net sales are ${Math.abs(netDelta).toFixed(1)}% ${netDelta >= 0 ? 'above' : 'below'} the ${bm.fyLabel} monthly mean.`,
+      bm.peakMonth ? `${bm.peakMonth.label} set the FY high watermark at ${fmtShortINR(bm.peakMonth.netInvoice)}.` : 'Multi-month benchmark active.',
+      `Current ${bm.fyLabel} average return ratio is ${bm.avg.returnPct.toFixed(1)}% across ${bm.monthCount} loaded month(s).`,
+    ]);
+  }
+
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+// ========================================================
+// NEW SLIDE: REGIONAL ZONE & STATE SHARE
+// ========================================================
+function drawSlideRegionalZones(input: PdfReportInput, pageNum: number, totalPages: number): string {
+  const { canvas, ctx } = createSlideCanvas();
+  const { settings, periodLabel, states, current, isDemoIncluded } = input;
+  const opts = getOpts(input);
+  const company = resolveBrandName(settings.companyName);
+
+  drawBanner(ctx, 42, 32, SLIDE_W - 84, 62, 'REGIONAL ZONES & STATE CONTRIBUTION', THEME.espresso, '#F8F1EA', 25);
+
+  const zones = computeZoneTotals(states);
+  const zTotal = Math.max(1, zones.reduce((s, z) => s + Math.max(0, z.net), 0));
+  const maxZoneNet = Math.max(1, ...zones.map((z) => z.net));
+
+  // Top-Left: Zone Net Sales Horizontal Bars
+  const lW = 860;
+  const tH = 440;
+  drawCard(ctx, 42, 118, lW, tH, { fill: THEME.cream, radius: 28, shadow: true });
+  drawCardTitle(ctx, 'Net Sales by Geographic Zone', 42 + lW / 2, 158, THEME.espressoDark, 18);
+
+  zones.slice(0, 6).forEach((z, i) => {
+    const ry = 198 + i * 56;
+    const share = (Math.max(0, z.net) / zTotal) * 100;
+    const retPct = z.gross > 0 ? (z.returns / z.gross) * 100 : 0;
+    ctx.save();
+    ctx.fillStyle = THEME.espressoDark;
+    ctx.font = `700 14px ${FONT_SANS}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(z.zone.toUpperCase(), 210, ry + 20);
+    const barW = Math.max(24, (Math.max(0, z.net) / maxZoneNet) * (lW - 380));
+    roundRectPath(ctx, 224, ry + 4, barW, 28, 7);
+    ctx.fillStyle = THEME.chartSeries[i % THEME.chartSeries.length];
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = THEME.ink;
+    ctx.font = `700 13px ${FONT_SANS}`;
+    ctx.fillText(`${fmtShortINR(z.net)}  (${share.toFixed(1)}% share · ${retPct.toFixed(1)}% ret)`, 224 + barW + 12, ry + 23);
+    ctx.restore();
+  });
+
+  // Top-Right: Zone Return-Rate Bars
+  const rX = 42 + lW + 24;
+  const rW = SLIDE_W - 42 - rX;
+  drawCard(ctx, rX, 118, rW, tH, { fill: THEME.cream, radius: 28, shadow: true });
+  drawCardTitle(ctx, 'Return Ratio by Zone (%)', rX + rW / 2, 158, THEME.espressoDark, 18);
+  const zonesByRet = [...zones]
+    .map((z) => ({ ...z, retPct: z.gross > 0 ? (z.returns / z.gross) * 100 : 0 }))
+    .sort((a, b) => b.retPct - a.retPct)
+    .slice(0, 6);
+  const maxRetPct = Math.max(15, ...zonesByRet.map((z) => z.retPct)) * 1.15;
+  zonesByRet.forEach((z, i) => {
+    const ry = 200 + i * 56;
+    ctx.save();
+    ctx.fillStyle = THEME.ink;
+    ctx.font = `700 13px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(z.zone, rX + 32, ry + 12);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = z.retPct >= 14 ? THEME.terracotta : THEME.forest;
+    ctx.fillText(`${z.retPct.toFixed(1)}%`, rX + rW - 32, ry + 12);
+    roundRectPath(ctx, rX + 32, ry + 22, rW - 64, 18, 5);
+    ctx.fillStyle = THEME.sand;
+    ctx.fill();
+    const fw = Math.max(10, (z.retPct / maxRetPct) * (rW - 64));
+    roundRectPath(ctx, rX + 32, ry + 22, fw, 18, 5);
+    ctx.fillStyle = z.retPct >= 14 ? THEME.terracotta : z.retPct >= 10 ? THEME.gold : THEME.sage;
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // Bottom Row: Top Leading State Card per Zone
+  const bY = 584;
+  const bH = opts.includeTakeaways ? 390 : 480;
+  const cols = Math.min(3, Math.max(1, zones.length));
+  const cardGap = 20;
+  const zcW = (SLIDE_W - 84 - cardGap * (cols - 1)) / cols;
+  zones.slice(0, 6).forEach((z, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const cardH = Math.floor((bH - 20) / 2);
+    const cx = 42 + col * (zcW + cardGap);
+    const cy = bY + row * (cardH + 20);
+    const zoneStates = states.filter((s) => getStateZone(s.label) === z.zone).sort((a, b) => b.netInvoice - a.netInvoice);
+    const lead = zoneStates[0];
+    drawCard(ctx, cx, cy, zcW, cardH, { fill: THEME.cream, radius: 22, shadow: true });
+    roundRectPath(ctx, cx + 18, cy, zcW - 36, 4, 2);
+    ctx.fillStyle = THEME.chartSeries[i % THEME.chartSeries.length];
+    ctx.fill();
+    ctx.save();
+    ctx.fillStyle = THEME.espressoDark;
+    ctx.font = `700 14px ${FONT_SERIF}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(`${z.zone.toUpperCase()} ZONE`, cx + 22, cy + 34);
+    ctx.fillStyle = THEME.forest;
+    ctx.font = `700 24px ${FONT_SANS}`;
+    ctx.fillText(fmtShortINR(z.net), cx + 22, cy + 70);
+    ctx.fillStyle = THEME.muted;
+    ctx.font = `600 12.5px ${FONT_SANS}`;
+    ctx.fillText(`States active: ${zoneStates.length}  ·  Share: ${((Math.max(0, z.net) / zTotal) * 100).toFixed(1)}%`, cx + 22, cy + 98);
+    if (lead) {
+      ctx.fillStyle = THEME.ink;
+      ctx.font = `600 13px ${FONT_SANS}`;
+      ctx.fillText(truncateText(ctx, `Leader: ${lead.label} (${fmtShortINR(lead.netInvoice)})`, zcW - 44), cx + 22, cy + 128);
+      ctx.fillStyle = lead.periodReturnPct >= 14 ? THEME.rust : THEME.sage;
+      ctx.font = `600 12px ${FONT_SANS}`;
+      ctx.fillText(`Return rate: ${lead.periodReturnPct.toFixed(1)}%  ·  Tax: ${fmtShortINR(lead.netGst)}`, cx + 22, cy + 150);
+    }
+    ctx.restore();
+  });
+
+  if (opts.includeTakeaways) {
+    drawQuickTakeawayStrip(ctx, 42, 1002, SLIDE_W - 84, 72, [
+      zones[0] ? `${zones[0].zone} zone contributes ${((Math.max(0, zones[0].net) / zTotal) * 100).toFixed(1)}% of total net revenue.` : 'Zone distribution ready.',
+      zonesByRet[0] ? `${zonesByRet[0].zone} has the highest zone return rate at ${zonesByRet[0].retPct.toFixed(1)}%.` : 'Return rates balanced across zones.',
+      `Portfolio spans ${zones.length} zone(s) and ${states.length} State(s)/UT(s) totaling ${fmtShortINR(current.netInvoice)}.`,
+    ]);
+  }
+
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+// ========================================================
+// NEW SLIDE: WEEKDAY DEMAND & AOV VELOCITY
+// ========================================================
+function drawSlideWeekdayVelocity(input: PdfReportInput, pageNum: number, totalPages: number): string {
+  const { canvas, ctx } = createSlideCanvas();
+  const { settings, periodLabel, sales, isDemoIncluded } = input;
+  const opts = getOpts(input);
+  const company = resolveBrandName(settings.companyName);
+  const wd = computeWeekdayStats(sales);
+
+  drawBanner(ctx, 42, 32, SLIDE_W - 84, 62, 'WEEKDAY DEMAND & ORDER VELOCITY', THEME.forest, '#EEF6F1', 25);
+
+  const weekdaySales = wd.slice(0, 5).reduce((s, d) => s + d.sales, 0);
+  const weekendSales = wd.slice(5).reduce((s, d) => s + d.sales, 0);
+  const totSales = Math.max(1, weekdaySales + weekendSales);
+  const peakDay = [...wd].sort((a, b) => b.sales - a.sales)[0];
+  const peakAov = [...wd].sort((a, b) => b.aov - a.aov)[0];
+  const totalOrders = wd.reduce((s, d) => s + d.orders, 0);
+
+  const kGap = 20;
+  const kW = (SLIDE_W - 84 - kGap * 3) / 4;
+  drawKpiTile(ctx, 42, 114, kW, 122, 'Peak Revenue Day', peakDay ? `${peakDay.day} · ${fmtShortINR(peakDay.sales)}` : 'N/A', peakDay ? `${peakDay.orders} orders billed` : '', { highlight: true });
+  drawKpiTile(ctx, 42 + kW + kGap, 114, kW, 122, 'Highest AOV Day', peakAov ? `${peakAov.day} · ${fmtShortINR(peakAov.aov)}` : 'N/A', 'Average ticket size per invoice', { accentColor: THEME.teal });
+  drawKpiTile(ctx, 42 + 2 * (kW + kGap), 114, kW, 122, 'Mon–Fri Share', `${((weekdaySales / totSales) * 100).toFixed(1)}%`, `${fmtShortINR(weekdaySales)} weekday volume`, { accentColor: THEME.espresso });
+  drawKpiTile(ctx, 42 + 3 * (kW + kGap), 114, kW, 122, 'Sat–Sun Share', `${((weekendSales / totSales) * 100).toFixed(1)}%`, `${fmtShortINR(weekendSales)} weekend volume`, { accentColor: THEME.gold });
+
+  // Main Combo Chart: Orders & Sales by Weekday
+  const chH = opts.includeMetricTables ? 420 : 660;
+  drawCard(ctx, 42, 260, SLIDE_W - 84, chH, { fill: THEME.cream, radius: 28, shadow: true });
+  drawCardTitle(ctx, 'Daily Revenue, Orders & AOV Profile (Mon – Sun)', SLIDE_W / 2, 300, THEME.espressoDark, 18);
+
+  const gx = 110;
+  const gy = 342;
+  const gw = SLIDE_W - 220;
+  const gh = chH - 138;
+  const maxS = Math.max(1, ...wd.map((d) => d.sales)) * 1.15;
+  const maxAov = Math.max(1, ...wd.map((d) => d.aov)) * 1.25;
+  const slot = gw / wd.length;
+  const bw = Math.min(72, slot * 0.48);
+
+  wd.forEach((d, i) => {
+    const cx = gx + i * slot + slot / 2;
+    const h = Math.max(8, (d.sales / maxS) * gh);
+    roundRectPath(ctx, cx - bw / 2, gy + gh - h, bw, h, 8);
+    ctx.fillStyle = i >= 5 ? THEME.gold : i % 2 === 0 ? THEME.espresso : THEME.forest;
+    ctx.fill();
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = THEME.espressoDark;
+    ctx.font = `700 13px ${FONT_SANS}`;
+    ctx.fillText(fmtShortINR(d.sales), cx, gy + gh - h - 10);
+    ctx.fillStyle = THEME.ink;
+    ctx.font = `700 14px ${FONT_SERIF}`;
+    ctx.fillText(d.day, cx, gy + gh + 24);
+    ctx.fillStyle = THEME.muted;
+    ctx.font = `600 11.5px ${FONT_SANS}`;
+    ctx.fillText(`${d.orders} ord`, cx, gy + gh + 42);
+    ctx.restore();
+  });
+
+  // AOV Overlay Line
+  ctx.save();
+  ctx.strokeStyle = THEME.teal;
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  wd.forEach((d, i) => {
+    const cx = gx + i * slot + slot / 2;
+    const py = gy + gh - (d.aov / maxAov) * (gh - 28);
+    if (i === 0) ctx.moveTo(cx, py);
+    else ctx.lineTo(cx, py);
+  });
+  ctx.stroke();
+  wd.forEach((d, i) => {
+    const cx = gx + i * slot + slot / 2;
+    const py = gy + gh - (d.aov / maxAov) * (gh - 28);
+    ctx.beginPath();
+    ctx.arc(cx, py, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.strokeStyle = THEME.teal;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  });
+  ctx.restore();
+
+  if (opts.includeMetricTables) {
+    const tY = 706;
+    const tH = opts.includeTakeaways ? 280 : 350;
+    drawCard(ctx, 42, tY, SLIDE_W - 84, tH, { fill: '#FFFFFF', border: THEME.forestDark, radius: 14, shadow: true });
+    ctx.save();
+    roundRectPath(ctx, 42, tY, SLIDE_W - 84, 42, 12);
+    ctx.fillStyle = THEME.espresso;
+    ctx.fill();
+    ctx.fillRect(42, tY + 24, SLIDE_W - 84, 18);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 13px ${FONT_SERIF}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('WEEKDAY', 70, tY + 26);
+    ctx.textAlign = 'right';
+    ctx.fillText('GROSS REVENUE', 470, tY + 26);
+    ctx.fillText('SHARE %', 670, tY + 26);
+    ctx.fillText('ORDERS', 890, tY + 26);
+    ctx.fillText('UNITS SOLD', 1140, tY + 26);
+    ctx.fillText('AVG ORDER VALUE', 1500, tY + 26);
+    ctx.restore();
+
+    const rH = (tH - 42) / wd.length;
+    wd.forEach((d, i) => {
+      const ry = tY + 42 + i * rH;
+      ctx.save();
+      ctx.fillStyle = i % 2 === 0 ? THEME.creamSoft : '#FFFFFF';
+      ctx.fillRect(43, ry, SLIDE_W - 86, rH);
+      ctx.fillStyle = THEME.ink;
+      ctx.font = `700 13px ${FONT_SANS}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(d.day, 70, ry + rH / 2 + 4);
+      ctx.textAlign = 'right';
+      ctx.font = `600 13px ${FONT_SANS}`;
+      ctx.fillText(formatINR(d.sales, false), 470, ry + rH / 2 + 4);
+      ctx.fillText(`${((d.sales / totSales) * 100).toFixed(1)}%`, 670, ry + rH / 2 + 4);
+      ctx.fillText(formatNumber(d.orders), 890, ry + rH / 2 + 4);
+      ctx.fillText(formatNumber(d.qty), 1140, ry + rH / 2 + 4);
+      ctx.fillStyle = THEME.teal;
+      ctx.font = `700 13px ${FONT_SANS}`;
+      ctx.fillText(formatINR(d.aov, false), 1500, ry + rH / 2 + 4);
+      ctx.restore();
+    });
+  }
+
+  if (opts.includeTakeaways) {
+    drawQuickTakeawayStrip(ctx, 42, 1006, SLIDE_W - 84, 68, [
+      `Total distinct sales orders mapped across weekdays: ${formatNumber(totalOrders)}.`,
+      peakDay ? `${peakDay.day} drives the strongest dispatch load (${((peakDay.sales / totSales) * 100).toFixed(1)}% of sales).` : 'No sales orders loaded.',
+      `Weekend days contribute ${((weekendSales / totSales) * 100).toFixed(1)}% of billing value.`,
+    ]);
+  }
+
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+// ========================================================
+// NEW SLIDE: TOP PRODUCTS & HIGH-RETURN SKUS
+// ========================================================
+function drawSlideProductLeaders(input: PdfReportInput, pageNum: number, totalPages: number): string {
+  const { canvas, ctx } = createSlideCanvas();
+  const { settings, periodLabel, products, current, isDemoIncluded } = input;
+  const opts = getOpts(input);
+  const company = resolveBrandName(settings.companyName);
+
+  drawBanner(ctx, 42, 32, SLIDE_W - 84, 62, 'TOP PRODUCTS & HIGH-RETURN SKU WATCHLIST', THEME.espresso, '#F8F1EA', 25);
+
+  const topRev = [...products].sort((a, b) => b.netInvoice - a.netInvoice).slice(0, 8);
+  const highRetPool = products.filter((p) => p.grossInvoice >= Math.max(1000, current.grossInvoice * 0.01));
+  const topRetRate = [...(highRetPool.length >= 4 ? highRetPool : products)]
+    .sort((a, b) => b.periodReturnPct - a.periodReturnPct)
+    .slice(0, 8);
+
+  const cH = opts.includeMetricTables ? 500 : 810;
+  const halfW = (SLIDE_W - 84 - 24) / 2;
+
+  // Left: Top 8 Revenue SKUs
+  drawCard(ctx, 42, 118, halfW, cH, { fill: THEME.cream, radius: 28, shadow: true });
+  drawCardTitle(ctx, 'Top 8 Products by Net Sales', 42 + halfW / 2, 158, THEME.espressoDark, 17);
+  const maxP = Math.max(1, ...topRev.map((p) => Math.max(0, p.netInvoice)));
+  topRev.forEach((p, i) => {
+    const ry = 196 + i * ((cH - 102) / 8);
+    ctx.save();
+    ctx.fillStyle = THEME.ink;
+    ctx.font = `600 12.5px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(truncateText(ctx, `${i + 1}. ${p.label}`, halfW - 180), 68, ry + 12);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = THEME.forest;
+    ctx.font = `700 12.5px ${FONT_SANS}`;
+    ctx.fillText(`${fmtShortINR(p.netInvoice)}`, 42 + halfW - 26, ry + 12);
+    roundRectPath(ctx, 68, ry + 20, halfW - 94, 16, 5);
+    ctx.fillStyle = THEME.sand;
+    ctx.fill();
+    const fw = Math.max(12, (Math.max(0, p.netInvoice) / maxP) * (halfW - 94));
+    roundRectPath(ctx, 68, ry + 20, fw, 16, 5);
+    ctx.fillStyle = i < 2 ? THEME.forest : THEME.sage;
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // Right: Highest Return-Rate SKUs
+  const rx = 42 + halfW + 24;
+  drawCard(ctx, rx, 118, halfW, cH, { fill: THEME.cream, radius: 28, shadow: true });
+  drawCardTitle(ctx, 'Highest Return-Rate SKUs (%)', rx + halfW / 2, 158, THEME.espressoDark, 17);
+  const maxR = Math.max(15, ...topRetRate.map((p) => p.periodReturnPct)) * 1.1;
+  topRetRate.forEach((p, i) => {
+    const ry = 196 + i * ((cH - 102) / 8);
+    ctx.save();
+    ctx.fillStyle = THEME.ink;
+    ctx.font = `600 12.5px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(truncateText(ctx, `${i + 1}. ${p.label}`, halfW - 190), rx + 26, ry + 12);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = p.periodReturnPct >= 14 ? THEME.terracotta : THEME.espresso;
+    ctx.font = `700 12.5px ${FONT_SANS}`;
+    ctx.fillText(`${p.periodReturnPct.toFixed(1)}% (${fmtShortINR(p.returnInvoice)})`, rx + halfW - 26, ry + 12);
+    roundRectPath(ctx, rx + 26, ry + 20, halfW - 52, 16, 5);
+    ctx.fillStyle = THEME.sand;
+    ctx.fill();
+    const fw = Math.max(10, (Math.max(0, p.periodReturnPct) / maxR) * (halfW - 52));
+    roundRectPath(ctx, rx + 26, ry + 20, fw, 16, 5);
+    ctx.fillStyle = p.periodReturnPct >= 14 ? THEME.terracotta : p.periodReturnPct >= 10 ? THEME.gold : THEME.espresso;
+    ctx.fill();
+    ctx.restore();
+  });
+
+  if (opts.includeMetricTables) {
+    const tY = 644;
+    const tH = opts.includeTakeaways ? 336 : 420;
+    drawCard(ctx, 42, tY, SLIDE_W - 84, tH, { fill: '#FFFFFF', border: THEME.forestDark, radius: 14, shadow: true });
+    ctx.save();
+    roundRectPath(ctx, 42, tY, SLIDE_W - 84, 42, 12);
+    ctx.fillStyle = THEME.forest;
+    ctx.fill();
+    ctx.fillRect(42, tY + 24, SLIDE_W - 84, 18);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 13px ${FONT_SERIF}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('PRODUCT / SKU', 64, tY + 26);
+    ctx.textAlign = 'right';
+    ctx.fillText('GROSS SALES', 790, tY + 26);
+    ctx.fillText('RETURNS', 980, tY + 26);
+    ctx.fillText('NET SALES', 1170, tY + 26);
+    ctx.fillText('NET QTY', 1340, tY + 26);
+    ctx.fillText('RETURN %', 1505, tY + 26);
+    ctx.restore();
+
+    const tblRows = topRev.slice(0, 6);
+    const rH = (tH - 42) / Math.max(1, tblRows.length);
+    tblRows.forEach((p, i) => {
+      const ry = tY + 42 + i * rH;
+      ctx.save();
+      ctx.fillStyle = i % 2 === 0 ? THEME.creamSoft : '#FFFFFF';
+      ctx.fillRect(43, ry, SLIDE_W - 86, rH);
+      ctx.fillStyle = THEME.ink;
+      ctx.font = `600 12.5px ${FONT_SANS}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(truncateText(ctx, p.label, 520), 64, ry + rH / 2 + 4);
+      ctx.textAlign = 'right';
+      ctx.fillText(formatINR(p.grossInvoice, false), 790, ry + rH / 2 + 4);
+      ctx.fillStyle = THEME.rust;
+      ctx.fillText(formatINR(p.returnInvoice, false), 980, ry + rH / 2 + 4);
+      ctx.fillStyle = THEME.forest;
+      ctx.font = `700 12.5px ${FONT_SANS}`;
+      ctx.fillText(formatINR(p.netInvoice, false), 1170, ry + rH / 2 + 4);
+      ctx.fillStyle = THEME.ink;
+      ctx.font = `600 12.5px ${FONT_SANS}`;
+      ctx.fillText(formatNumber(p.netQty), 1340, ry + rH / 2 + 4);
+      ctx.fillStyle = p.periodReturnPct >= 14 ? THEME.terracotta : THEME.sage;
+      ctx.font = `700 12.5px ${FONT_SANS}`;
+      ctx.fillText(`${p.periodReturnPct.toFixed(1)}%`, 1505, ry + rH / 2 + 4);
+      ctx.restore();
+    });
+  }
+
+  if (opts.includeTakeaways) {
+    drawQuickTakeawayStrip(ctx, 42, 1002, SLIDE_W - 84, 72, [
+      topRev[0] ? `Top SKU: ${topRev[0].label} (${fmtShortINR(topRev[0].netInvoice)} net sales).` : 'No products in active period.',
+      topRetRate[0] ? `Highest return ratio: ${topRetRate[0].label} at ${topRetRate[0].periodReturnPct.toFixed(1)}%.` : 'Return rates healthy across SKUs.',
+      `${products.length} active SKU(s) tracked; ${products.filter((p) => p.periodReturnPct >= 14).length} exceed 14% return alert threshold.`,
+    ]);
+  }
+
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
   return canvas.toDataURL('image/jpeg', 0.92);
 }
 
@@ -1697,9 +2401,13 @@ export async function renderExecutiveSlides(input: PdfReportInput): Promise<stri
     const id = enabled[i];
     const pageNum = i + 1;
     if (id === 'overview') images.push(await drawSlideOverview(input, pageNum, total));
+    else if (id === 'vs_fy_avg') images.push(drawSlideVsFyAvg(input, pageNum, total));
     else if (id === 'india_map') images.push(drawSlideIndiaMap(input, pageNum, total));
     else if (id === 'trends_waterfall') images.push(drawSlideTrendsWaterfall(input, pageNum, total));
+    else if (id === 'regional_zones') images.push(drawSlideRegionalZones(input, pageNum, total));
+    else if (id === 'weekday_velocity') images.push(drawSlideWeekdayVelocity(input, pageNum, total));
     else if (id === 'hsn_gst') images.push(drawSlideHsnGst(input, pageNum, total));
+    else if (id === 'product_leaders') images.push(drawSlideProductLeaders(input, pageNum, total));
     else if (id === 'returns_risk') images.push(drawSlideReturnsRisk(input, pageNum, total));
     else if (id === 'insights_health') images.push(drawSlideInsightsHealth(input, pageNum, total));
   }
@@ -1717,5 +2425,5 @@ export async function generateManagementPdfReport(input: PdfReportInput): Promis
   });
 
   const filePeriod = input.periodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
-  doc.save(`Executive_Sales_Deck_${filePeriod}.pdf`);
+  doc.save(`NUMIQ_Executive_Deck_${filePeriod}.pdf`);
 }

@@ -720,26 +720,26 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
                 {activeScan && (
                   <div className="bg-slate-900 text-white rounded-lg p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
                     <div>
-                      <div className="text-slate-400 text-[11px]">Positive {activeMapTab === 'sales' ? 'Sales' : 'Return'} Lines</div>
-                      <div className="font-mono text-base font-semibold text-[#E8C589] tabular-nums mt-0.5">
+                      <div className="text-[#E5D5C8] text-[11px] font-medium">Positive {activeMapTab === 'sales' ? 'Sales' : 'Return'} Lines</div>
+                      <div className="font-mono text-base font-semibold text-[#F3D59B] tabular-nums mt-0.5">
                         {formatINR(activeScan.quality.positiveTotalValue)}
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-400 text-[11px]">Negative Adjustments ({activeScan.quality.negativeValueCount})</div>
-                      <div className="font-mono text-base font-semibold text-violet-300 tabular-nums mt-0.5">
+                      <div className="text-[#E5D5C8] text-[11px] font-medium">Negative Adjustments ({activeScan.quality.negativeValueCount})</div>
+                      <div className="font-mono text-base font-semibold text-[#F3C4B8] tabular-nums mt-0.5">
                         {formatINR(activeScan.quality.negativeTotalValue)}
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-400 text-[11px]">Consolidated Register Total</div>
-                      <div className="font-mono text-base font-semibold text-emerald-300 tabular-nums mt-0.5">
+                      <div className="text-[#E5D5C8] text-[11px] font-medium">Consolidated Register Total</div>
+                      <div className="font-mono text-base font-semibold text-[#A8E0BE] tabular-nums mt-0.5">
                         {formatINR(activeScan.quality.consolidatedTotalValue)}
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-400 text-[11px]">Dates Aligned to 1st of Month</div>
-                      <div className="font-mono text-base font-semibold text-amber-300 tabular-nums mt-0.5">
+                      <div className="text-[#E5D5C8] text-[11px] font-medium">Dates Aligned to 1st of Month</div>
+                      <div className="font-mono text-base font-semibold text-[#FAF5F0] tabular-nums mt-0.5">
                         {activeScan.quality.clampedDateCount} row(s)
                       </div>
                     </div>

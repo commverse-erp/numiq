@@ -10,6 +10,7 @@ import {
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -25,8 +26,14 @@ import type {
   TimeSeriesPoint,
 } from '../types/sales';
 import { formatINR, formatNumber, formatPercent } from '../lib/format';
+import { computeFyMonthlyBenchmark } from '../lib/fyBenchmark';
 import { KpiCard } from './KpiCard';
 import {
+  chartBarCursor,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
+  chartTooltipStyle,
+  FyAverageBenchmarkInfographic,
   HealthRadarInfographic,
   InteractiveDonutCluster,
   PALETTE_SERIES,
@@ -36,15 +43,6 @@ import {
   VIZ_COLORS,
 } from './InfographicsSuite';
 
-const chartTooltipStyle = {
-  backgroundColor: '#421F15',
-  border: 'none',
-  borderRadius: '8px',
-  color: '#FFFFFF',
-  fontSize: '12px',
-  fontFamily: 'IBM Plex Mono, monospace',
-};
-
 interface OverviewProps {
   metrics: PeriodMetrics;
   kpis: KpiMetric[];
@@ -52,14 +50,15 @@ interface OverviewProps {
   onToggleKpiVisibility: (id: string) => void;
   onSelectKpi: (metric: KpiMetric) => void;
   monthlySeries: TimeSeriesPoint[];
+  fullMonthlySeries: TimeSeriesPoint[];
   healthScore: HealthScoreResult;
   concentration: ConcentrationAnalysis;
   observations: string[];
   topStates: ContributorRow[];
   topProducts: ContributorRow[];
   gstSlabs: ContributorRow[];
-  chartType: 'bar' | 'line' | 'area';
-  onChangeChartType: (t: 'bar' | 'line' | 'area') => void;
+  chartType: 'bar' | 'line' | 'avg' | 'area';
+  onChangeChartType: (t: 'bar' | 'line' | 'avg') => void;
   onDrillDown: (type: 'state' | 'product' | 'hsn', value: string) => void;
   onNavigate: (section: 'returns-analysis' | 'month-comparison' | 'anomaly-detection') => void;
   anomalyCount: number;
@@ -72,6 +71,7 @@ export const OverviewView: React.FC<OverviewProps> = ({
   onToggleKpiVisibility,
   onSelectKpi,
   monthlySeries,
+  fullMonthlySeries,
   healthScore,
   concentration,
   observations,
@@ -87,6 +87,13 @@ export const OverviewView: React.FC<OverviewProps> = ({
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [showHealthDetail, setShowHealthDetail] = useState(false);
   const visibleKpis = kpis.filter((k) => !hiddenKpis.includes(k.id));
+  const activeChartMode: 'bar' | 'line' | 'avg' = chartType === 'area' ? 'avg' : chartType;
+  const fyBenchmark = computeFyMonthlyBenchmark(fullMonthlySeries, monthlySeries);
+  const avgChartData = monthlySeries.map((m) => {
+    const avgNet = fyBenchmark?.avg.netInvoice ?? 0;
+    const varPct = avgNet > 0 ? ((m.netInvoice - avgNet) / avgNet) * 100 : 0;
+    return { ...m, fyAvgNet: avgNet, varVsAvgPct: varPct, aboveAvg: m.netInvoice >= avgNet };
+  });
 
   return (
     <div className="space-y-6">
@@ -145,20 +152,32 @@ export const OverviewView: React.FC<OverviewProps> = ({
         <div className="xl:col-span-2 bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">Gross vs Net Sales vs Returns</h3>
-              <p className="text-xs text-slate-500">Consolidated invoice values by authoritative <span className="font-mono">month_number</span></p>
+              <h3 className="text-sm font-semibold text-slate-900">
+                {activeChartMode === 'avg'
+                  ? `Net Sales vs ${fyBenchmark?.fyLabel || 'FY'} Monthly Average`
+                  : 'Gross vs Net Sales vs Returns'}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {activeChartMode === 'avg'
+                  ? `Bars green ≥ avg (${formatINR(fyBenchmark?.avg.netInvoice ?? 0, true)}/mo) · terracotta below avg`
+                  : <>Consolidated invoice values by authoritative <span className="font-mono">month_number</span></>}
+              </p>
             </div>
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
-              {(['bar', 'line', 'area'] as const).map((t) => (
+              {([
+                ['bar', 'Bar'],
+                ['line', 'Line'],
+                ['avg', 'vs FY Avg'],
+              ] as const).map(([t, label]) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => onChangeChartType(t)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded capitalize ${
-                    chartType === t ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-600'
+                  className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
+                    activeChartMode === t ? 'bg-white text-[#1B4332] shadow-sm font-semibold' : 'text-[#59443B]'
                   }`}
                 >
-                  {t}
+                  {label}
                 </button>
               ))}
             </div>
@@ -166,53 +185,71 @@ export const OverviewView: React.FC<OverviewProps> = ({
 
           <div className="h-[310px]">
             <ResponsiveContainer width="100%" height="100%">
-              {chartType === 'bar' ? (
+              {activeChartMode === 'bar' ? (
                 <BarChart data={monthlySeries}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#475569' }} />
-                  <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={72} />
-                  <Tooltip contentStyle={chartTooltipStyle} formatter={(val) => formatINR(Number(val))} />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
+                  <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} width={72} />
+                  <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(val) => formatINR(Number(val))} />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
                   <Bar dataKey="grossInvoice" name="Gross Sales" fill={VIZ_COLORS.royal} radius={[4, 4, 0, 0]} />
                   <Bar dataKey="netInvoice" name="Net Sales" fill={VIZ_COLORS.teal} radius={[4, 4, 0, 0]} />
                   <Bar dataKey="returnInvoice" name="Returns" fill={VIZ_COLORS.rose} radius={[4, 4, 0, 0]} />
                 </BarChart>
-              ) : chartType === 'line' ? (
+              ) : activeChartMode === 'line' ? (
                 <LineChart data={monthlySeries}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#475569' }} />
-                  <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={72} />
-                  <Tooltip contentStyle={chartTooltipStyle} formatter={(val) => formatINR(Number(val))} />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
+                  <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} width={72} />
+                  <Tooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(val) => formatINR(Number(val))} />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
                   <Line type="monotone" dataKey="grossInvoice" name="Gross Sales" stroke={VIZ_COLORS.royal} strokeWidth={2.4} dot={{ r: 3.5 }} />
                   <Line type="monotone" dataKey="netInvoice" name="Net Sales" stroke={VIZ_COLORS.teal} strokeWidth={2.4} dot={{ r: 3.5 }} />
                   <Line type="monotone" dataKey="returnInvoice" name="Returns" stroke={VIZ_COLORS.rose} strokeWidth={2.1} dot={{ r: 3 }} />
                 </LineChart>
               ) : (
-                <AreaChart data={monthlySeries}>
-                  <defs>
-                    <linearGradient id="gRoyal" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor={VIZ_COLORS.royal} stopOpacity={0.28} />
-                      <stop offset="95%" stopColor={VIZ_COLORS.royal} stopOpacity={0.02} />
-                    </linearGradient>
-                    <linearGradient id="gTeal" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor={VIZ_COLORS.teal} stopOpacity={0.26} />
-                      <stop offset="95%" stopColor={VIZ_COLORS.teal} stopOpacity={0.02} />
-                    </linearGradient>
-                    <linearGradient id="gRose" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor={VIZ_COLORS.rose} stopOpacity={0.22} />
-                      <stop offset="95%" stopColor={VIZ_COLORS.rose} stopOpacity={0.02} />
-                    </linearGradient>
-                  </defs>
+                <ComposedChart data={avgChartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#475569' }} />
-                  <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={72} />
-                  <Tooltip contentStyle={chartTooltipStyle} formatter={(val) => formatINR(Number(val))} />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
+                  <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} width={72} />
+                  <ReferenceLine
+                    y={fyBenchmark?.avg.netInvoice ?? 0}
+                    stroke="#5C2E21"
+                    strokeWidth={2}
+                    strokeDasharray="6 4"
+                    label={{
+                      value: `FY Avg: ${formatINR(fyBenchmark?.avg.netInvoice ?? 0, true)}`,
+                      position: 'insideTopRight',
+                      fill: '#5C2E21',
+                      fontSize: 11,
+                      fontWeight: 700,
+                    }}
+                  />
+                  <Tooltip
+                    cursor={chartBarCursor}
+                    content={({ active, payload }) => {
+                      if (!active || !payload?.length) return null;
+                      const d = payload[0].payload as (typeof avgChartData)[number];
+                      return (
+                        <div style={chartTooltipStyle}>
+                          <div className="font-semibold text-[#421F15] font-sans border-b border-[#EDE1D6] pb-1 mb-1">{d.label}</div>
+                          <div className="text-[#241814]">Net Sales: <span className="font-bold">{formatINR(d.netInvoice)}</span></div>
+                          <div className="text-[#59443B]">FY Monthly Avg: <span className="font-semibold">{formatINR(d.fyAvgNet)}</span></div>
+                          <div className={`mt-1 font-bold ${d.aboveAvg ? 'text-[#1B4332]' : 'text-[#8E3B2E]'}`}>
+                            {formatPercent(d.varVsAvgPct, true, 1)} vs FY Avg ({d.aboveAvg ? 'Above' : 'Below'})
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Area type="monotone" dataKey="grossInvoice" name="Gross Sales" stroke={VIZ_COLORS.royal} fill="url(#gRoyal)" strokeWidth={2.2} />
-                  <Area type="monotone" dataKey="netInvoice" name="Net Sales" stroke={VIZ_COLORS.teal} fill="url(#gTeal)" strokeWidth={2.2} />
-                  <Area type="monotone" dataKey="returnInvoice" name="Returns" stroke={VIZ_COLORS.rose} fill="url(#gRose)" strokeWidth={2} />
-                </AreaChart>
+                  <Bar dataKey="netInvoice" name="Net Sales (vs FY Avg)" radius={[4, 4, 0, 0]}>
+                    {avgChartData.map((d) => (
+                      <Cell key={d.key} fill={d.aboveAvg ? VIZ_COLORS.royal : VIZ_COLORS.rose} />
+                    ))}
+                  </Bar>
+                  <Line type="monotone" dataKey="fyAvgNet" name="FY Monthly Average" stroke="#5C2E21" strokeWidth={2} strokeDasharray="6 4" dot={false} />
+                </ComposedChart>
               )}
             </ResponsiveContainer>
           </div>
@@ -281,8 +318,8 @@ export const OverviewView: React.FC<OverviewProps> = ({
         </div>
       </div>
 
-      {/* Revenue Consolidation Waterfall Infographic */}
-      <RevenueWaterfallInfographic metrics={metrics} />
+      {/* Selected Month vs Current FY Monthly Average Benchmark (replaces duplicate Waterfall) */}
+      <FyAverageBenchmarkInfographic fullMonthlySeries={fullMonthlySeries} selectedSeries={monthlySeries} />
 
       {/* Interactive Donut Cluster */}
       <InteractiveDonutCluster metrics={metrics} gstSlabs={gstSlabs} />
@@ -454,9 +491,9 @@ export const SalesAnalysisView: React.FC<{
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={monthlySeries}>
               <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#475569' }} />
-              <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={72} />
-              <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => formatINR(Number(v))} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
+              <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} width={72} />
+              <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
               <Legend wrapperStyle={{ fontSize: '12px' }} />
               <Bar dataKey="grossInvoice" name="Gross Sales (Consol.)" fill="#E8C589" radius={[4, 4, 0, 0]} />
               <Line type="monotone" dataKey="netInvoice" name="Net Sales" stroke={VIZ_COLORS.indigo} strokeWidth={2.5} dot={{ r: 3.5 }} />
@@ -486,9 +523,9 @@ export const SalesAnalysisView: React.FC<{
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={overlayData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
-                <XAxis dataKey="metric" tick={{ fontSize: 11, fill: '#475569' }} />
-                <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={72} />
-                <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => formatINR(Number(v))} />
+                <XAxis dataKey="metric" tick={{ fontSize: 11, fill: '#421F15' }} />
+                <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} width={72} />
+                <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
                 <Bar dataKey="A" name={ptA?.label || 'Period A'} fill={VIZ_COLORS.violet} radius={[4, 4, 0, 0]} />
                 <Bar dataKey="B" name={ptB?.label || 'Period B'} fill={VIZ_COLORS.cyan} radius={[4, 4, 0, 0]} />
@@ -617,7 +654,7 @@ export const ReturnsAnalysisView: React.FC<{
         </div>
         <div className="relative overflow-hidden bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_4px_14px_rgba(42,24,16,0.05)] rounded-xl p-4">
           <div className="absolute top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-indigo-600 to-blue-500" />
-          <div className="text-xs font-medium text-indigo-800">Cohort-Linked Return %</div>
+          <div className="text-xs font-medium text-indigo-800">Order-Matched Return %</div>
           <div className="font-mono text-xl font-semibold text-slate-900 tabular-nums mt-1">
             {metrics.cohortReturnPct !== null ? formatPercent(metrics.cohortReturnPct) : 'N/A'}
           </div>
@@ -645,10 +682,10 @@ export const ReturnsAnalysisView: React.FC<{
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={monthlySeries}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#475569' }} />
-                <YAxis yAxisId="left" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={68} />
-                <YAxis yAxisId="right" orientation="right" tickFormatter={(v) => `${v}%`} tick={{ fontSize: 11, fill: VIZ_COLORS.rose }} width={42} />
-                <Tooltip contentStyle={chartTooltipStyle} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
+                <YAxis yAxisId="left" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} width={68} />
+                <YAxis yAxisId="right" orientation="right" tickFormatter={(v) => `${v}%`} tick={{ fontSize: 11, fill: '#8E3B2E' }} width={42} />
+                <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
                 <Bar yAxisId="left" dataKey="grossInvoice" name="Gross Sales" fill="#F0CEBE" radius={[4, 4, 0, 0]} />
                 <Bar yAxisId="left" dataKey="returnInvoice" name="Sales Returns" fill={VIZ_COLORS.rose} radius={[4, 4, 0, 0]} />
@@ -758,7 +795,7 @@ export const ReturnsAnalysisView: React.FC<{
                 <th className="py-2.5 px-4 font-medium text-right">Return Value</th>
                 <th className="py-2.5 px-4 font-medium text-right">Return Qty</th>
                 <th className="py-2.5 px-4 font-medium text-right">Period Ret %</th>
-                <th className="py-2.5 px-4 font-medium text-right">Cohort Ret %</th>
+                <th className="py-2.5 px-4 font-medium text-right">Matched Ret %</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -878,9 +915,9 @@ export const NetSalesView: React.FC<{
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={monthlySeries}>
               <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#475569' }} />
-              <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={72} />
-              <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => formatINR(Number(v))} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
+              <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} width={72} />
+              <Tooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
               <Legend wrapperStyle={{ fontSize: '12px' }} />
               <Area type="monotone" dataKey="grossInvoice" name="Gross Invoice" stroke={VIZ_COLORS.violet} fill={VIZ_COLORS.violet} fillOpacity={0.08} strokeWidth={2} />
               <Area type="monotone" dataKey="netInvoice" name="Net Invoice" stroke={VIZ_COLORS.royal} fill={VIZ_COLORS.royal} fillOpacity={0.14} strokeWidth={2.3} />
@@ -898,9 +935,9 @@ export const NetSalesView: React.FC<{
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={states.slice(0, 8)} layout="vertical" margin={{ left: 20 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" horizontal={false} />
-                <XAxis type="number" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} />
+                <XAxis type="number" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} />
                 <YAxis type="category" dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} width={95} />
-                <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => formatINR(Number(v))} />
+                <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
                 <Bar dataKey="netInvoice" name="Net Sales" radius={[0, 4, 4, 0]}>
                   {states.slice(0, 8).map((s, idx) => <Cell key={s.key} fill={PALETTE_SERIES[idx % PALETTE_SERIES.length]} />)}
                 </Bar>
@@ -914,9 +951,9 @@ export const NetSalesView: React.FC<{
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={hsns.slice(0, 8)} layout="vertical" margin={{ left: 10 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" horizontal={false} />
-                <XAxis type="number" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} />
+                <XAxis type="number" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} />
                 <YAxis type="category" dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} width={64} />
-                <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => formatINR(Number(v))} />
+                <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
                 <Bar dataKey="netInvoice" name="Net Sales" radius={[0, 4, 4, 0]}>
                   {hsns.slice(0, 8).map((h, idx) => <Cell key={h.key} fill={PALETTE_SERIES[(idx + 1) % PALETTE_SERIES.length]} />)}
                 </Bar>

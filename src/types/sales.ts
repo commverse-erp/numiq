@@ -11,7 +11,6 @@ export type NavSection =
   | 'product-analysis'
   | 'time-analysis'
   | 'month-comparison'
-  | 'management-insights'
   | 'anomaly-detection'
   | 'forecasting'
   | 'transaction-explorer'
@@ -193,7 +192,7 @@ export interface SavedView {
   name: string;
   filters: FilterState;
   hiddenKpis?: string[];
-  chartTypes?: Record<string, 'bar' | 'line' | 'area'>;
+  chartTypes?: Record<string, 'bar' | 'line' | 'area' | 'avg'>;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -206,7 +205,7 @@ export interface UserSettings {
   currency: 'INR';
   hiddenKpis: string[];
   sectionOrder: string[];
-  chartTypes: Record<string, 'bar' | 'line' | 'area'>;
+  chartTypes: Record<string, 'bar' | 'line' | 'area' | 'avg'>;
 }
 
 export type AnomalySeverity = 'high' | 'medium' | 'low';

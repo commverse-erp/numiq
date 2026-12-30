@@ -451,18 +451,18 @@ export function buildKpiCards(
       (pt) => pt.grossTaxable
     ),
     make(
-      'gstCollected', 'GST Collected on Sales', 'GST Collected', 'gst',
-      current.grossGst, p ? p.grossGst : null, 'currency', true,
-      'Output tax liability before returns',
-      `CGST ${formatINR(current.grossCgst, true)} · SGST ${formatINR(current.grossSgst, true)} · IGST ${formatINR(current.grossIgst, true)}`,
-      (pt) => pt.grossGst
+      'netTaxable', 'Net Taxable Value', 'Net Taxable', 'sales',
+      current.netTaxable, p ? p.netTaxable : null, 'currency', true,
+      'Taxable sales minus taxable returns',
+      `Gross Taxable: ${formatINR(current.grossTaxable, true)} · Ret: ${formatINR(current.returnTaxable, true)}`,
+      (pt) => pt.netTaxable
     ),
     make(
-      'gstReversed', 'GST Reversed on Returns', 'GST Reversed', 'gst',
-      current.returnGst, p ? p.returnGst : null, 'currency', false,
-      'Tax reversed via credit notes',
-      `CGST ${formatINR(current.returnCgst, true)} · SGST ${formatINR(current.returnSgst, true)} · IGST ${formatINR(current.returnIgst, true)}`,
-      (pt) => pt.returnGst
+      'tcsValue', 'TCS Value (0.5%)', 'TCS Value', 'gst',
+      round2(current.netTaxable * 0.005), p ? round2(p.netTaxable * 0.005) : null, 'currency', true,
+      'Net Taxable Value × 0.5% (Meesho TCS)',
+      `0.5% deducted on ${formatINR(current.netTaxable, true)} net taxable value`,
+      (pt) => round2(pt.netTaxable * 0.005)
     ),
     make(
       'netGst', 'Net GST on Transactions', 'Net GST', 'gst',
@@ -503,7 +503,7 @@ export function buildKpiCards(
       'returnCount', 'Return Transactions', 'Return Txns', 'returns',
       current.returnTxnCount, p ? p.returnTxnCount : null, 'integer', false,
       'Unique credit notes recorded',
-      `Cohort-matched: ${formatINR(current.cohortMatchedReturns, true)} · Unmatched: ${formatINR(current.unmatchedReturns, true)}`,
+      `Order-matched: ${formatINR(current.cohortMatchedReturns, true)} · Unmatched: ${formatINR(current.unmatchedReturns, true)}`,
       (pt) => pt.returnCount
     ),
     make(
@@ -518,8 +518,8 @@ export function buildKpiCards(
       current.cohortReturnPct !== null ? current.cohortReturnPct : current.periodReturnPct,
       p ? (p.cohortReturnPct !== null ? p.cohortReturnPct : p.periodReturnPct) : null,
       'percent', false,
-      current.cohortReturnPct !== null ? 'Cohort-linked return rate (vs original sales)' : 'Period return rate (returns / period gross)',
-      `Period ratio: ${formatPercent(current.periodReturnPct)} · Cohort ratio: ${current.cohortReturnPct !== null ? formatPercent(current.cohortReturnPct) : 'N/A'}`,
+      current.cohortReturnPct !== null ? 'Matched return rate (linked to original orders)' : 'Period return rate (returns / period gross)',
+      `Period ratio: ${formatPercent(current.periodReturnPct)} · Order-matched: ${current.cohortReturnPct !== null ? formatPercent(current.cohortReturnPct) : 'N/A'}`,
       (pt) => pt.returnPct
     ),
     make(
@@ -880,7 +880,7 @@ export function computeBusinessHealthScore(
   // 2. Return Rate Health (25%)
   const rRate = current.cohortReturnPct !== null ? current.cohortReturnPct : current.periodReturnPct;
   const returnScore = Math.max(10, Math.min(100, Math.round(105 - rRate * 5.2)));
-  const returnRationale = `Effective return ratio is ${formatPercent(rRate)} (${current.cohortReturnPct !== null ? 'cohort-linked' : 'period ratio'}).`;
+  const returnRationale = `Effective return ratio is ${formatPercent(rRate)} (${current.cohortReturnPct !== null ? 'linked to original orders' : 'period ratio'}).`;
 
   // 3. Sales Consistency (20%) — inverse coefficient of variation of daily net sales
   let consistencyScore = 65;

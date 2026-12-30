@@ -28,7 +28,7 @@ import { safeSlug } from './format';
 const CHUNK_SIZE = 180; // Safely under 1MB Firestore document limit and <= 250 rules cap
 
 export const DEFAULT_SETTINGS: UserSettings = {
-  companyName: 'Your Business Name',
+  companyName: 'NUMIQ',
   gstin: '',
   defaultTaxMode: 'exclusive',
   logoDataUrl: '',
@@ -78,7 +78,7 @@ export async function saveUserSettings(uid: string, settings: UserSettings): Pro
     const ref = doc(db, 'users', uid);
     const snap = await getDoc(ref);
     const payload = {
-      companyName: settings.companyName.trim().slice(0, 120) || 'My Business',
+      companyName: settings.companyName.trim().slice(0, 120) || 'NUMIQ',
       gstin: settings.gstin.trim().toUpperCase().slice(0, 20),
       defaultTaxMode: settings.defaultTaxMode,
       logoDataUrl: settings.logoDataUrl.slice(0, 175000),

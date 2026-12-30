@@ -20,7 +20,6 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
-  Sparkles,
   TrendingUp,
   Upload,
   X,
@@ -60,9 +59,7 @@ import {
 import { generateDemoDatasets } from './lib/demoData';
 import { formatINR, formatNumber, formatPercent, getMonthLabel } from './lib/format';
 import type {
-  AiInsightsPayload,
   AnomalyStatus,
-  ChatMessage,
   FilterState,
   KpiMetric,
   MonthDataset,
@@ -88,7 +85,6 @@ import {
 import {
   AnomalyDetectionView,
   ForecastingView,
-  ManagementInsightsView,
   MonthComparisonView,
 } from './components/IntelligenceViews';
 import {
@@ -123,7 +119,6 @@ const NAV_GROUPS: {
     label: 'Intelligence',
     items: [
       { id: 'month-comparison', label: 'Month Comparison', icon: GitCompareArrows },
-      { id: 'management-insights', label: 'Mgmt. Insights', icon: Sparkles },
       { id: 'anomaly-detection', label: 'Anomalies', icon: AlertTriangle },
       { id: 'forecasting', label: 'Forecasting', icon: TrendingUp },
     ],
@@ -160,14 +155,6 @@ function DashboardApp() {
   // Transient UI state
   const [selectedKpi, setSelectedKpi] = useState<KpiMetric | null>(null);
   const [explorerSeedSearch, setExplorerSeedSearch] = useState('');
-
-  // AI State
-  const [aiInsights, setAiInsights] = useState<AiInsightsPayload | null>(null);
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiError, setAiError] = useState('');
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [chatLoading, setChatLoading] = useState(false);
-  const [chatError, setChatError] = useState('');
 
   const loadWorkspaceData = async (u: User, retryOnPerm = true) => {
     setLoadingData(true);
@@ -254,8 +241,6 @@ function DashboardApp() {
     setSavedViews([]);
     setAnomalyReviews({});
     setSettings(DEFAULT_SETTINGS);
-    setAiInsights(null);
-    setChatMessages([]);
     setActiveNav('overview');
   };
 
@@ -361,90 +346,6 @@ function DashboardApp() {
     if (fullMonthlySeries.length === 1) return fullMonthlySeries[0].label;
     return `${fullMonthlySeries[0].label} – ${fullMonthlySeries[fullMonthlySeries.length - 1].label}`;
   }, [filters, fullMonthlySeries]);
-
-  // Build concise verified summary payload for server-side Gemini AI
-  const buildAiContext = () => ({
-    periodLabel,
-    comparisonPeriod: prevLabel,
-    isDemoData: hasDemoData,
-    metrics: {
-      grossInvoiceValue: currentMetrics.grossInvoice,
-      grossTaxableSales: currentMetrics.grossTaxable,
-      grossGstCollected: currentMetrics.grossGst,
-      salesReturnsInvoiceValue: currentMetrics.returnInvoice,
-      salesReturnsTaxable: currentMetrics.returnTaxable,
-      gstReversedOnReturns: currentMetrics.returnGst,
-      netSalesInvoiceValue: currentMetrics.netInvoice,
-      netTaxableSales: currentMetrics.netTaxable,
-      netGst: currentMetrics.netGst,
-      salesQuantity: currentMetrics.grossQty,
-      returnQuantity: currentMetrics.returnQty,
-      netQuantity: currentMetrics.netQty,
-      salesInvoices: currentMetrics.salesInvoiceCount,
-      returnCreditNotes: currentMetrics.returnTxnCount,
-      avgInvoiceValue: currentMetrics.avgInvoiceValue,
-      periodReturnPct: currentMetrics.periodReturnPct,
-      cohortReturnPct: currentMetrics.cohortReturnPct,
-      cohortMatchedReturns: currentMetrics.cohortMatchedReturns,
-      unmatchedReturns: currentMetrics.unmatchedReturns,
-      netSalesGrowthPct: currentMetrics.netSalesGrowthPct,
-    },
-    previousPeriodMetrics: prevMetrics
-      ? {
-          grossInvoiceValue: prevMetrics.grossInvoice,
-          returnInvoiceValue: prevMetrics.returnInvoice,
-          netInvoiceValue: prevMetrics.netInvoice,
-          periodReturnPct: prevMetrics.periodReturnPct,
-        }
-      : null,
-    monthlyTrend: fullMonthlySeries.slice(-12).map((m) => ({
-      month: m.label,
-      gross: m.grossInvoice,
-      returns: m.returnInvoice,
-      net: m.netInvoice,
-      returnPct: m.returnPct,
-      momGrowthPct: m.momGrowthPct,
-    })),
-    topStates: stateRows.slice(0, 8).map((s) => ({
-      state: s.label,
-      net: s.netInvoice,
-      gross: s.grossInvoice,
-      returns: s.returnInvoice,
-      sharePct: s.contributionPct,
-      returnPct: s.periodReturnPct,
-      growthPct: s.growthPct,
-    })),
-    topProducts: productRows.slice(0, 10).map((p) => ({
-      product: p.label,
-      gross: p.grossInvoice,
-      returns: p.returnInvoice,
-      net: p.netInvoice,
-      returnPct: p.periodReturnPct,
-      prevReturnPct: p.prevReturnPct,
-      sharePct: p.contributionPct,
-      growthPct: p.growthPct,
-    })),
-    highestReturnProducts: [...productRows]
-      .sort((a, b) => b.periodReturnPct - a.periodReturnPct)
-      .slice(0, 5)
-      .map((p) => ({ product: p.label, returnPct: p.periodReturnPct, returnValue: p.returnInvoice, grossValue: p.grossInvoice })),
-    topHsn: hsnRows.slice(0, 8).map((h) => ({
-      hsn: h.label,
-      netTaxable: h.netTaxable,
-      returnPct: h.periodReturnPct,
-      growthPct: h.growthPct,
-      sharePct: h.contributionPct,
-    })),
-    concentration,
-    topAnomalies: anomalies.slice(0, 8).map((a) => ({
-      severity: a.severity,
-      title: a.title,
-      ref: a.entityRef,
-      reason: a.reason,
-      impactInr: a.financialImpact,
-      status: a.status,
-    })),
-  });
 
   // ================= PERSISTENCE HANDLERS =================
   const handleSaveMultipleMonths = async (datasets: MonthDataset[]) => {
@@ -565,72 +466,6 @@ function DashboardApp() {
     setActiveNav('transaction-explorer');
   };
 
-  // ================= AI HANDLERS =================
-  const handleGenerateInsights = async () => {
-    setAiLoading(true);
-    setAiError('');
-    try {
-      const resp = await fetch('/api/ai/insights', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ businessContext: buildAiContext() }),
-      });
-      const contentType = resp.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        throw new Error('AI insights require the backend server and are unavailable on static hosting (such as GitHub Pages).');
-      }
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || 'Failed to generate AI insights.');
-      setAiInsights(data as AiInsightsPayload);
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Unable to reach AI analysis service.');
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  const handleSendChat = async (question: string) => {
-    const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
-      role: 'user',
-      content: question,
-      timestamp: new Date().toISOString(),
-    };
-    setChatMessages((prev) => [...prev, userMsg]);
-    setChatLoading(true);
-    setChatError('');
-    try {
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question,
-          history: chatMessages.slice(-6),
-          businessContext: buildAiContext(),
-        }),
-      });
-      const contentType = resp.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        throw new Error('AI Q&A requires the backend server and is unavailable on static hosting (such as GitHub Pages).');
-      }
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || 'Failed to answer question.');
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: 'assistant',
-          content: data.answer,
-          timestamp: data.timestamp || new Date().toISOString(),
-        },
-      ]);
-    } catch (err) {
-      setChatError(err instanceof Error ? err.message : 'Unable to answer question right now.');
-    } finally {
-      setChatLoading(false);
-    }
-  };
-
   const activeNavMeta = ALL_NAV_ITEMS.find((i) => i.id === activeNav);
   const showGlobalFilter =
     hasData &&
@@ -654,11 +489,15 @@ function DashboardApp() {
       >
         <div className="h-16 px-5 border-b border-[#5C2E21] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#1B4332] border border-[#2D6A4F] text-[#F5ECE5] flex items-center justify-center font-display font-bold text-xs shrink-0 shadow-sm tracking-wider">
-              SI
+            <div className="h-10 w-14 rounded-lg bg-[#FDF8EE] border border-[#E8C589]/40 overflow-hidden flex items-center justify-center shrink-0 shadow-sm">
+              <img
+                src="./assets/aistudio/Minimalist_NUMIQ_Logo_in_Green_and_Gold_2d71d532.png"
+                alt="NUMIQ"
+                className="w-full h-full object-contain scale-[1.28]"
+              />
             </div>
-            <span className="font-display font-bold text-sm text-[#FAF5F0] tracking-wide truncate">
-              Sales Intelligence
+            <span className="font-display font-bold text-base text-[#FAF5F0] tracking-[0.14em] truncate">
+              NUMIQ
             </span>
           </div>
           <button
@@ -713,12 +552,12 @@ function DashboardApp() {
         {/* Bottom Auth Area */}
         <div className="p-3 border-t border-[#5C2E21] bg-[#361810] shrink-0">
           {!authReady ? (
-            <div className="text-xs text-[#E5D5C8]/75 px-2 py-1">Checking account...</div>
+            <div className="text-xs text-[#E5D5C8] px-2 py-1">Checking account...</div>
           ) : user ? (
             <div className="flex items-center justify-between gap-2 px-1">
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-[#FAF5F0] truncate">{user.displayName || 'Account'}</div>
-                <div className="text-[11px] text-[#E5D5C8]/75 truncate">{user.email}</div>
+                <div className="text-[11px] text-[#E5D5C8] truncate">{user.email}</div>
               </div>
               <button
                 type="button"
@@ -758,7 +597,9 @@ function DashboardApp() {
             </button>
             <div className="flex items-center gap-2 text-xs text-[#6E5A51] truncate">
               <span className="hidden sm:inline font-display font-bold tracking-wider uppercase text-[#5C2E21] truncate max-w-[200px]">
-                {settings.companyName}
+                {!settings.companyName || /^(your business name|my business|sales intelligence)$/i.test(settings.companyName.trim())
+                  ? 'NUMIQ'
+                  : settings.companyName}
               </span>
               <ChevronRight className="hidden sm:inline w-3.5 h-3.5 shrink-0 text-[#9C867B]" />
               <span className="font-semibold text-[#1B4332] truncate">{activeNavMeta?.label || 'Dashboard'}</span>
@@ -849,11 +690,18 @@ function DashboardApp() {
           {!hasData && activeNav !== 'data-management' && activeNav !== 'settings' ? (
             <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_22px_rgba(42,24,16,0.08)] rounded-2xl p-8 lg:p-12 max-w-3xl mx-auto mt-6">
               <div className="max-w-xl">
-                <h1 className="font-display text-2xl font-bold text-[#421F15]">
-                  Sales Intelligence &amp; Management Decision Support
+                <div className="mb-4 inline-flex items-center rounded-xl bg-[#FDF8EE] border border-[#E5D5C8] px-3 py-1.5 shadow-sm overflow-hidden">
+                  <img
+                    src="./assets/aistudio/Minimalist_NUMIQ_Logo_in_Green_and_Gold_2d71d532.png"
+                    alt="NUMIQ"
+                    className="h-14 w-auto object-contain"
+                  />
+                </div>
+                <h1 className="font-display text-2xl font-bold text-[#421F15] tracking-wide">
+                  NUMIQ
                 </h1>
                 <p className="text-sm text-[#59443B] mt-2 leading-relaxed">
-                  Upload your monthly Excel sales and sales return registers to automatically reconcile taxable value, CGST/SGST/IGST, cohort return percentages, state &amp; HSN contributions, anomalies, AI management insights, and board-ready PDF reports.
+                  Upload your monthly Excel sales and sales return registers to automatically reconcile taxable value, CGST/SGST/IGST, order-matched return percentages, state &amp; HSN contributions, anomalies, and board-ready PDF reports.
                 </p>
 
                 <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -894,7 +742,7 @@ function DashboardApp() {
                     <div className="text-slate-500 mt-0.5">Taxable value, CGST/SGST/IGST, and invoice totals never mixed.</div>
                   </div>
                   <div>
-                    <div className="font-semibold text-slate-900">Cohort Return Tracking</div>
+                    <div className="font-semibold text-slate-900">Order-Matched Return Tracking</div>
                     <div className="text-slate-500 mt-0.5">Matches credit notes back to original invoices across months.</div>
                   </div>
                   <div>
@@ -912,6 +760,7 @@ function DashboardApp() {
               onToggleKpiVisibility={handleToggleKpiVisibility}
               onSelectKpi={setSelectedKpi}
               monthlySeries={monthlySeries}
+              fullMonthlySeries={fullMonthlySeries}
               healthScore={healthScore}
               concentration={concentration}
               observations={observations}
@@ -985,17 +834,6 @@ function DashboardApp() {
               monthlySeries={fullMonthlySeries}
               observations={observations}
             />
-          ) : activeNav === 'management-insights' ? (
-            <ManagementInsightsView
-              insights={aiInsights}
-              loading={aiLoading}
-              error={aiError}
-              onGenerate={handleGenerateInsights}
-              chatMessages={chatMessages}
-              chatLoading={chatLoading}
-              chatError={chatError}
-              onSendQuestion={handleSendChat}
-            />
           ) : activeNav === 'anomaly-detection' ? (
             <AnomalyDetectionView
               anomalies={anomalies}
@@ -1031,7 +869,7 @@ function DashboardApp() {
               healthScore={healthScore}
               concentration={concentration}
               observations={observations}
-              aiInsights={aiInsights}
+              aiInsights={null}
             />
           ) : activeNav === 'data-management' ? (
             <DataManagementView

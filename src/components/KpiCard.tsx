@@ -63,27 +63,27 @@ export const KpiCard: React.FC<KpiCardProps> = ({ metric, onClick, compact = fal
   const delta = metric.changePct ?? 0;
   const isNeutral = !hasChange || Math.abs(delta) < 0.05;
   const isPositiveMove = delta > 0;
-  const isFavorable = isNeutral ? null : isPositiveMove === metric.higherIsBetter;
+  const isUp = isNeutral ? null : isPositiveMove;
   const theme = CATEGORY_THEME[metric.category];
   const isHero = metric.id === 'netInvoice' && !compact;
 
   const trendColor = isHero
-    ? isFavorable === null
+    ? isUp === null
       ? 'text-[#D6EBDF]'
-      : isFavorable
+      : isUp
       ? 'text-[#BFE0D0]'
       : 'text-[#F0CEBE]'
-    : isFavorable === null
+    : isUp === null
     ? 'text-[#6E5A51]'
-    : isFavorable
+    : isUp
     ? 'text-[#1B4332]'
     : 'text-[#8E3B2E]';
 
   const strokeColor = isHero
     ? '#E8C589'
-    : isFavorable === null
+    : isUp === null
     ? theme.sparkFallback
-    : isFavorable
+    : isUp
     ? '#2D6A4F'
     : '#B5533E';
 
@@ -123,7 +123,7 @@ export const KpiCard: React.FC<KpiCardProps> = ({ metric, onClick, compact = fal
             {formatPercent(Math.abs(delta), false, 1)}
           </span>
         ) : (
-          <span className={`text-[11px] shrink-0 ${isHero ? 'text-[#BFE0D0]/80' : 'text-[#9C867B]'}`}>No prior</span>
+          <span className={`text-[11px] shrink-0 ${isHero ? 'text-[#D6EBDF]' : 'text-[#6E5A51]'}`}>No prior</span>
         )}
       </div>
 

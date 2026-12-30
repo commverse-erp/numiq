@@ -32,7 +32,7 @@
   --color-slate-100: #F5ECE5;
   --color-slate-200: #E5D5C8;
   --color-slate-300: #D6C1B0;
-  --color-slate-400: #9C867B;
+  --color-slate-400: #755E53;
   --color-slate-500: #6E5A51;
   --color-slate-600: #59443B;
   --color-slate-700: #4A3128;
@@ -77,6 +77,7 @@
   --color-indigo-600: #2A5C6B;
   --color-indigo-700: #1F4753;
   --color-indigo-800: #1B4332;
+  --color-indigo-900: #1B4332;
 
   --color-violet-50: #F7F0F5;
   --color-violet-100: #ECDAE7;
@@ -158,6 +159,30 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: #9C867B;
+}
+
+/* Guarantee high-contrast readable Recharts tooltips & legends across every chart */
+.recharts-default-tooltip {
+  background-color: #FFFDFB !important;
+  border: 1px solid #CBB29F !important;
+  border-radius: 10px !important;
+  box-shadow: 0 10px 26px rgba(42, 24, 16, 0.16) !important;
+  color: #241814 !important;
+}
+
+.recharts-tooltip-label {
+  color: #421F15 !important;
+  font-weight: 700 !important;
+}
+
+.recharts-tooltip-item {
+  color: #241814 !important;
+  font-weight: 600 !important;
+}
+
+.recharts-legend-item-text {
+  color: #421F15 !important;
+  font-weight: 500;
 }
 
 @media (prefers-reduced-motion: reduce) {

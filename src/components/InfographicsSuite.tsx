@@ -9,6 +9,7 @@ import {
   PolarRadiusAxis,
   Radar,
   RadarChart,
+  ReferenceLine,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
@@ -19,13 +20,15 @@ import {
   Pie,
   PieChart,
 } from 'recharts';
-import { CalendarClock, MinusCircle, ShieldCheck } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, CalendarClock, MinusCircle, ShieldCheck, Target } from 'lucide-react';
 import type {
   ContributorRow,
   HealthScoreResult,
   PeriodMetrics,
+  TimeSeriesPoint,
 } from '../types/sales';
 import { formatINR, formatNumber, formatPercent } from '../lib/format';
+import { computeFyMonthlyBenchmark } from '../lib/fyBenchmark';
 import { getStateZone, type IndiaZone } from '../lib/indiaGeo';
 
 // Heritage Executive Report Palette — matched verbatim to the PDF slide deck
@@ -52,15 +55,35 @@ export const PALETTE_SERIES = [
   '#D99B82', // Soft Peach-Clay
 ];
 
-const darkTooltip = {
-  backgroundColor: '#421F15',
-  border: '1px solid #5C2E21',
+export const chartTooltipStyle: React.CSSProperties = {
+  backgroundColor: '#FFFDFB',
+  border: '1px solid #CBB29F',
   borderRadius: '10px',
-  color: '#FAF5F0',
+  color: '#241814',
   fontSize: '12px',
   fontFamily: 'IBM Plex Mono, monospace',
-  padding: '8px 12px',
+  padding: '10px 12px',
+  boxShadow: '0 10px 26px rgba(42, 24, 16, 0.16)',
 };
+
+export const chartTooltipLabelStyle: React.CSSProperties = {
+  color: '#421F15',
+  fontFamily: 'Plus Jakarta Sans, sans-serif',
+  fontWeight: 700,
+  fontSize: '12px',
+  marginBottom: '4px',
+  borderBottom: '1px solid #EDE1D6',
+  paddingBottom: '4px',
+};
+
+export const chartTooltipItemStyle: React.CSSProperties = {
+  color: '#241814',
+  fontWeight: 600,
+  fontSize: '12px',
+  padding: '2px 0',
+};
+
+export const chartBarCursor = { fill: 'rgba(92, 46, 33, 0.08)' };
 
 // ========================================================
 // 1. SIGNED CONSOLIDATION & DATE-CLAMPING AUDIT STRIP
@@ -99,7 +122,7 @@ export const SignedAuditStrip: React.FC<{ metrics: PeriodMetrics }> = ({ metrics
       </div>
 
       <div className="bg-[#FAF5F0] border border-[#E5D5C8] shadow-[0_3px_10px_rgba(42,24,16,0.05)] rounded-xl px-4 py-3 flex items-center gap-3">
-        <div className="w-8 h-8 rounded-lg bg-[#C48A3A] text-white flex items-center justify-center shrink-0">
+        <div className="w-8 h-8 rounded-lg bg-[#8A5B1F] text-white flex items-center justify-center shrink-0">
           <CalendarClock className="w-4 h-4" />
         </div>
         <div className="min-w-0">
@@ -213,10 +236,10 @@ export const RevenueWaterfallInfographic: React.FC<{ metrics: PeriodMetrics }> =
                 if (!active || !payload?.length) return null;
                 const d = payload[0].payload as (typeof steps)[number];
                 return (
-                  <div style={darkTooltip}>
-                    <div className="font-semibold text-white mb-0.5">{d.name}</div>
-                    <div className="text-emerald-300 text-sm">{formatINR(d.actual)}</div>
-                    <div className="text-[11px] text-slate-300 mt-0.5 font-sans">{d.note}</div>
+                  <div style={chartTooltipStyle}>
+                    <div className="font-semibold text-[#421F15] font-sans mb-0.5">{d.name}</div>
+                    <div className="text-[#1B4332] font-bold text-sm">{formatINR(d.actual)}</div>
+                    <div className="text-[11px] text-[#59443B] mt-0.5 font-sans">{d.note}</div>
                   </div>
                 );
               }}
@@ -294,7 +317,7 @@ export const InteractiveDonutCluster: React.FC<{
               >
                 {retentionData.map((d) => <Cell key={d.name} fill={d.color} />)}
               </Pie>
-              <Tooltip contentStyle={darkTooltip} formatter={(v) => formatINR(Number(v))} />
+              <Tooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
             </PieChart>
           </ResponsiveContainer>
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
@@ -330,7 +353,7 @@ export const InteractiveDonutCluster: React.FC<{
               >
                 {slabData.map((d) => <Cell key={d.name} fill={d.color} />)}
               </Pie>
-              <Tooltip contentStyle={darkTooltip} formatter={(v) => formatINR(Number(v))} />
+              <Tooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
             </PieChart>
           </ResponsiveContainer>
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
@@ -372,7 +395,7 @@ export const InteractiveDonutCluster: React.FC<{
               >
                 {taxMixData.map((d) => <Cell key={d.name} fill={d.color} />)}
               </Pie>
-              <Tooltip contentStyle={darkTooltip} formatter={(v) => formatINR(Number(v))} />
+              <Tooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
             </PieChart>
           </ResponsiveContainer>
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
@@ -443,7 +466,7 @@ export const RegionalZoneChart: React.FC<{ states: ContributorRow[] }> = ({ stat
               <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" horizontal={false} />
               <XAxis type="number" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} />
               <YAxis type="category" dataKey="zone" tick={{ fontSize: 11, fill: '#421F15', fontWeight: 600 }} width={76} />
-              <Tooltip contentStyle={darkTooltip} formatter={(v) => formatINR(Number(v))} />
+              <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
               <Bar dataKey="net" name="Net Sales" radius={[0, 4, 4, 0]}>
                 {zoneData.map((z) => <Cell key={z.zone} fill={z.color} />)}
               </Bar>
@@ -537,12 +560,12 @@ export const ReturnRiskScatterChart: React.FC<{
                 if (!active || !payload?.length) return null;
                 const d = payload[0].payload as (typeof data)[number];
                 return (
-                  <div style={darkTooltip}>
-                    <div className="font-semibold text-white mb-1 font-sans">{d.name}</div>
-                    <div>Net Sales: <span className="text-teal-300">{formatINR(d.x)}</span></div>
-                    <div>Returns: <span className="text-rose-300">{formatINR(d.returns)} ({d.y.toFixed(1)}%)</span></div>
-                    <div>Net Qty: {formatNumber(d.qty)} units</div>
-                    {onSelect && <div className="text-[10px] text-slate-400 mt-1 font-sans">Click bubble to drill down</div>}
+                  <div style={chartTooltipStyle}>
+                    <div className="font-semibold text-[#421F15] mb-1 font-sans border-b border-[#EDE1D6] pb-1">{d.name}</div>
+                    <div className="text-[#241814]">Net Sales: <span className="font-bold text-[#1B4332]">{formatINR(d.x)}</span></div>
+                    <div className="text-[#241814]">Returns: <span className="font-bold text-[#8E3B2E]">{formatINR(d.returns)} ({d.y.toFixed(1)}%)</span></div>
+                    <div className="text-[#241814]">Net Qty: <span className="font-semibold">{formatNumber(d.qty)} units</span></div>
+                    {onSelect && <div className="text-[10px] text-[#6E5A51] mt-1 font-sans">Click bubble to drill down</div>}
                   </div>
                 );
               }}
@@ -595,9 +618,230 @@ export const HealthRadarInfographic: React.FC<{ healthScore: HealthScoreResult }
             fill="#2D6A4F"
             fillOpacity={0.28}
           />
-          <Tooltip contentStyle={darkTooltip} formatter={(v) => [`${v} / 100`, 'Score']} />
+          <Tooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => [`${v} / 100`, 'Score']} />
         </RadarChart>
       </ResponsiveContainer>
+    </div>
+  );
+};
+
+// ========================================================
+// 7. SELECTED MONTH vs CURRENT FY MONTHLY AVERAGE
+// ========================================================
+export const FyAverageBenchmarkInfographic: React.FC<{
+  fullMonthlySeries: TimeSeriesPoint[];
+  selectedSeries: TimeSeriesPoint[];
+}> = ({ fullMonthlySeries, selectedSeries }) => {
+  const [metric, setMetric] = useState<'net' | 'gross' | 'returns'>('net');
+  const benchmark = useMemo(
+    () => computeFyMonthlyBenchmark(fullMonthlySeries, selectedSeries),
+    [fullMonthlySeries, selectedSeries]
+  );
+
+  if (!benchmark) return null;
+
+  const pctDiff = (val: number, base: number) => (Math.abs(base) > 0.01 ? ((val - base) / Math.abs(base)) * 100 : null);
+
+  const cards = [
+    {
+      label: 'Net Sales vs FY Avg',
+      actual: benchmark.target.netInvoice,
+      avg: benchmark.avg.netInvoice,
+      diffPct: pctDiff(benchmark.target.netInvoice, benchmark.avg.netInvoice),
+      higherIsBetter: true,
+      isCurrency: true,
+    },
+    {
+      label: 'Gross Sales vs FY Avg',
+      actual: benchmark.target.grossInvoice,
+      avg: benchmark.avg.grossInvoice,
+      diffPct: pctDiff(benchmark.target.grossInvoice, benchmark.avg.grossInvoice),
+      higherIsBetter: true,
+      isCurrency: true,
+    },
+    {
+      label: 'Returns vs FY Avg',
+      actual: benchmark.target.returnInvoice,
+      avg: benchmark.avg.returnInvoice,
+      diffPct: pctDiff(benchmark.target.returnInvoice, benchmark.avg.returnInvoice),
+      higherIsBetter: false,
+      isCurrency: true,
+    },
+    {
+      label: 'Invoices vs FY Avg',
+      actual: benchmark.target.invoiceCount,
+      avg: benchmark.avg.invoiceCount,
+      diffPct: pctDiff(benchmark.target.invoiceCount, benchmark.avg.invoiceCount),
+      higherIsBetter: true,
+      isCurrency: false,
+    },
+  ];
+
+  const chartData = benchmark.varianceRows.map((r) => ({
+    ...r,
+    activeVariancePct:
+      metric === 'gross' ? r.deltaGrossPct : metric === 'returns' ? r.deltaReturnPct : r.deltaNetPct,
+    activeActual:
+      metric === 'gross' ? r.grossInvoice : metric === 'returns' ? r.returnInvoice : r.netInvoice,
+    activeAvg:
+      metric === 'gross'
+        ? benchmark.avg.grossInvoice
+        : metric === 'returns'
+        ? benchmark.avg.returnInvoice
+        : benchmark.avg.netInvoice,
+  }));
+
+  const isPositiveGood = true;
+
+  return (
+    <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <Target className="w-4 h-4 text-[#1B4332]" />
+            <h3 className="font-display text-base font-bold text-[#421F15]">
+              {benchmark.targetLabel} vs {benchmark.fyLabel} Monthly Average
+            </h3>
+          </div>
+          <p className="text-xs text-[#59443B] mt-0.5">
+            Benchmarked against all {benchmark.monthCount} loaded month{benchmark.monthCount === 1 ? '' : 's'} of {benchmark.fyLabel}
+            {benchmark.selectedRank ? ` · Ranked #${benchmark.selectedRank} of ${benchmark.monthCount} in Net Sales` : ''}
+            {` · ${benchmark.monthsAboveAvg}/${benchmark.monthCount} months ≥ FY avg`}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-[#EAE0D7] rounded-md">
+          {([
+            ['net', 'Net Sales'],
+            ['gross', 'Gross Sales'],
+            ['returns', 'Returns'],
+          ] as const).map(([k, lbl]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setMetric(k)}
+              className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
+                metric === k ? 'bg-white text-[#1B4332] shadow-sm font-semibold' : 'text-[#59443B] hover:text-[#241814]'
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 4 Benchmark KPI Tiles */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        {cards.map((c) => {
+          const isUp = c.diffPct === null || Math.abs(c.diffPct) < 0.01 ? null : c.diffPct > 0;
+          const badgeColor =
+            isUp === null
+              ? 'text-[#59443B] bg-[#EDE1D6]'
+              : isUp
+              ? 'text-[#1B4332] bg-[#D6EBDF]'
+              : 'text-[#8E3B2E] bg-[#F5DDD7]';
+          return (
+            <div key={c.label} className="bg-white border border-[#E5D5C8] rounded-xl p-3.5 shadow-sm">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <span className="text-[11px] font-semibold text-[#59443B]">{c.label}</span>
+                {c.diffPct !== null && (
+                  <span
+                    title={!c.higherIsBetter ? 'Note: Lower returns is generally better for net revenue' : undefined}
+                    className={`inline-flex items-center gap-0.5 text-[10.5px] font-mono font-semibold px-1.5 py-0.5 rounded ${badgeColor}`}
+                  >
+                    {c.diffPct >= 0 ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
+                    {formatPercent(Math.abs(c.diffPct), false, 1)}
+                  </span>
+                )}
+              </div>
+              <div className="font-mono text-lg font-bold text-[#421F15] tabular-nums">
+                {c.isCurrency ? formatINR(c.actual, true) : formatNumber(c.actual)}
+              </div>
+              <div className="text-[11px] text-[#6E5A51] font-mono tabular-nums mt-1">
+                FY Avg: {c.isCurrency ? formatINR(c.avg, true) : formatNumber(c.avg, 1)}/mo
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Diverging Variance % Chart + Peak/Low Callout */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        <div className="xl:col-span-9 h-[230px]">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartData} margin={{ top: 12, right: 16, left: 0, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
+              <YAxis tickFormatter={(v) => `${v > 0 ? '+' : ''}${Number(v).toFixed(0)}%`} tick={{ fontSize: 11, fill: '#59443B' }} width={58} />
+              <ReferenceLine y={0} stroke="#421F15" strokeWidth={1.6} />
+              <Tooltip
+                cursor={chartBarCursor}
+                content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null;
+                  const d = payload[0].payload as (typeof chartData)[number];
+                  const fav = (d.activeVariancePct >= 0) === isPositiveGood;
+                  return (
+                    <div style={chartTooltipStyle}>
+                      <div className="font-semibold text-[#421F15] font-sans border-b border-[#EDE1D6] pb-1 mb-1">
+                        {d.label} {d.isSelected ? '· Selected' : ''}
+                      </div>
+                      <div className="text-[#241814]">Actual: <span className="font-bold">{formatINR(d.activeActual)}</span></div>
+                      <div className="text-[#59443B]">FY Avg: <span className="font-semibold">{formatINR(d.activeAvg)}</span></div>
+                      <div className={`mt-1 font-bold ${fav ? 'text-[#1B4332]' : 'text-[#8E3B2E]'}`}>
+                        Variance: {formatPercent(d.activeVariancePct, true, 1)} vs FY Avg
+                      </div>
+                    </div>
+                  );
+                }}
+              />
+              <Bar dataKey="activeVariancePct" name="% vs FY Avg" radius={[4, 4, 4, 4]}>
+                {chartData.map((r) => {
+                  const fav = (r.activeVariancePct >= 0) === isPositiveGood;
+                  const fill = r.isSelected
+                    ? fav
+                      ? '#1B4332'
+                      : '#8E3B2E'
+                    : fav
+                    ? '#52B788'
+                    : '#D99B82';
+                  return (
+                    <Cell
+                      key={r.key}
+                      fill={fill}
+                      stroke={r.isSelected ? '#241814' : 'none'}
+                      strokeWidth={r.isSelected ? 1.5 : 0}
+                    />
+                  );
+                })}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="xl:col-span-3 flex flex-col justify-between gap-2.5">
+          <div className="bg-white border border-[#E5D5C8] rounded-xl p-3.5">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#1B4332]">Peak Month ({benchmark.fyLabel})</div>
+            <div className="font-display text-sm font-bold text-[#421F15] mt-0.5">{benchmark.peakMonth?.label || '—'}</div>
+            <div className="font-mono text-sm font-semibold text-[#1B4332] tabular-nums mt-0.5">
+              {benchmark.peakMonth ? formatINR(benchmark.peakMonth.netInvoice, true) : '—'}
+            </div>
+          </div>
+          <div className="bg-white border border-[#E5D5C8] rounded-xl p-3.5">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#8E3B2E]">Lowest Month ({benchmark.fyLabel})</div>
+            <div className="font-display text-sm font-bold text-[#421F15] mt-0.5">{benchmark.lowMonth?.label || '—'}</div>
+            <div className="font-mono text-sm font-semibold text-[#8E3B2E] tabular-nums mt-0.5">
+              {benchmark.lowMonth ? formatINR(benchmark.lowMonth.netInvoice, true) : '—'}
+            </div>
+          </div>
+          <div className="bg-[#1B4332] text-[#FAF5F0] rounded-xl p-3.5">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#D6EBDF]">Annualized Run-Rate</div>
+            <div className="font-mono text-sm font-bold tabular-nums mt-0.5">
+              {formatINR(benchmark.avg.netInvoice * 12, true)}
+            </div>
+            <div className="text-[10.5px] text-[#D6EBDF] mt-0.5">Based on {benchmark.monthCount} FY mo avg</div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

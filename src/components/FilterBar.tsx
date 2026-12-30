@@ -120,13 +120,13 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
         {/* Invoice / product search */}
         <div className="relative flex-1 min-w-[160px] max-w-[240px]">
-          <Search className="w-3.5 h-3.5 text-[#9C867B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-[#6E5A51] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             placeholder="Invoice, SKU, customer..."
             value={filters.invoiceSearch}
             onChange={(e) => onChange({ ...filters, invoiceSearch: e.target.value })}
-            className="w-full h-8 pl-8 pr-2.5 text-xs bg-white border border-[#E5D5C8] rounded-md text-[#241814] placeholder:text-[#9C867B] focus:outline-none focus:ring-1 focus:ring-[#1B4332]"
+            className="w-full h-8 pl-8 pr-2.5 text-xs bg-white border border-[#E5D5C8] rounded-md text-[#241814] placeholder:text-[#755E53] focus:outline-none focus:ring-1 focus:ring-[#1B4332]"
           />
         </div>
 

@@ -15,16 +15,15 @@ import { ArrowUpDown, Calendar, X } from 'lucide-react';
 import type { ContributorRow, SalesRecord, TimeSeriesPoint } from '../types/sales';
 import { formatINR, formatNumber, formatPercent, formatShortDate, getMonthLabel } from '../lib/format';
 import { IndiaSalesMap } from './IndiaSalesMap';
-import { PALETTE_SERIES, RegionalZoneChart, VIZ_COLORS } from './InfographicsSuite';
-
-const tooltipStyle = {
-  backgroundColor: '#421F15',
-  border: 'none',
-  borderRadius: '6px',
-  color: '#FFFFFF',
-  fontSize: '12px',
-  fontFamily: 'IBM Plex Mono, monospace',
-};
+import {
+  chartBarCursor,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
+  chartTooltipStyle,
+  PALETTE_SERIES,
+  RegionalZoneChart,
+  VIZ_COLORS,
+} from './InfographicsSuite';
 
 // ========================================================
 // STATE-WISE ANALYSIS WITH INTERACTIVE INDIA MAP
@@ -253,7 +252,7 @@ export const HsnAnalysisView: React.FC<{
               <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
               <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
               <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={70} />
-              <Tooltip contentStyle={tooltipStyle} formatter={(v) => formatINR(Number(v))} />
+              <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
               <Bar dataKey="netTaxable" name="Net Taxable" fill={VIZ_COLORS.royal} radius={[4, 4, 0, 0]}>
                 {hsns.slice(0, 10).map((h, idx) => <Cell key={h.key} fill={PALETTE_SERIES[idx % PALETTE_SERIES.length]} />)}
               </Bar>
@@ -346,7 +345,7 @@ export const ProductAnalysisView: React.FC<{
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" horizontal={false} />
                 <XAxis type="number" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 10, fill: '#6E5A51' }} />
                 <YAxis type="category" dataKey="label" tickFormatter={(v: string) => v.slice(0, 20)} tick={{ fontSize: 10, fill: '#421F15' }} width={128} />
-                <Tooltip contentStyle={tooltipStyle} formatter={(v) => formatINR(Number(v))} />
+                <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
                 <Bar dataKey="netInvoice" name="Net Sales" radius={[0, 4, 4, 0]}>
                   {products.slice(0, 8).map((p, idx) => <Cell key={p.key} fill={PALETTE_SERIES[idx % PALETTE_SERIES.length]} />)}
                 </Bar>
@@ -362,7 +361,7 @@ export const ProductAnalysisView: React.FC<{
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" horizontal={false} />
                 <XAxis type="number" tickFormatter={(v) => `${v}%`} tick={{ fontSize: 10, fill: '#6E5A51' }} />
                 <YAxis type="category" dataKey="label" tickFormatter={(v: string) => v.slice(0, 20)} tick={{ fontSize: 10, fill: '#421F15' }} width={128} />
-                <Tooltip contentStyle={tooltipStyle} formatter={(v) => `${Number(v).toFixed(2)}%`} />
+                <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => `${Number(v).toFixed(2)}%`} />
                 <Bar dataKey="periodReturnPct" name="Return %" fill={VIZ_COLORS.rose} radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -521,7 +520,7 @@ export const TimeAnalysisView: React.FC<{
               <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
               <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#6E5A51' }} />
               <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={72} />
-              <Tooltip contentStyle={tooltipStyle} formatter={(v) => formatINR(Number(v))} />
+              <Tooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
               <Line type="monotone" dataKey="grossInvoice" name="Gross Sales" stroke={VIZ_COLORS.royal} strokeWidth={2.3} dot={{ r: 2.5 }} />
               <Line type="monotone" dataKey="netInvoice" name="Net Sales" stroke={VIZ_COLORS.teal} strokeWidth={2.2} dot={{ r: 2 }} />
               <Line type="monotone" dataKey="returnInvoice" name="Returns" stroke={VIZ_COLORS.rose} strokeWidth={1.8} dot={false} />
@@ -555,11 +554,11 @@ export const TimeAnalysisView: React.FC<{
                 if (!c.iso) return <div key={`blank_${idx}`} className="h-14" />;
                 const intensity = c.gross / calData.maxSales;
                 const bg =
-                  c.gross === 0 ? 'bg-slate-50 text-slate-400 border-slate-200' :
+                  c.gross === 0 ? 'bg-slate-50 text-[#59443B] border-slate-200' :
                   intensity > 0.72 ? 'bg-[#1B4332] text-white border-[#1B4332]' :
-                  intensity > 0.45 ? 'bg-[#1B4332] text-white border-[#1B4332]' :
-                  intensity > 0.2 ? 'bg-[#E8C589] text-slate-900 border-[#52B788]' :
-                  'bg-[#F5ECE5] text-slate-900 border-[#F0CEBE]';
+                  intensity > 0.45 ? 'bg-[#2D6A4F] text-white border-[#2D6A4F]' :
+                  intensity > 0.2 ? 'bg-[#E8C589] text-[#241814] border-[#C48A3A]' :
+                  'bg-[#F5ECE5] text-[#241814] border-[#D6C1B0]';
                 const active = selectedDay === c.iso;
                 return (
                   <button

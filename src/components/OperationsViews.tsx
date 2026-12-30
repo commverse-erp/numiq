@@ -26,7 +26,14 @@ import type {
   UserSettings,
 } from '../types/sales';
 import { exportRecordsToExcel, exportSummaryTablesToExcel } from '../lib/excelParser';
-import { PDF_SECTIONS, generateManagementPdfReport, renderExecutiveSlides } from '../lib/pdfGenerator';
+import {
+  DEFAULT_PDF_OPTIONS,
+  PDF_SECTIONS,
+  generateManagementPdfReport,
+  renderExecutiveSlides,
+  type PdfReportOptions,
+} from '../lib/pdfGenerator';
+import { computeFyMonthlyBenchmark } from '../lib/fyBenchmark';
 import { formatINR, formatNumber, formatPercent } from '../lib/format';
 
 // ========================================================
@@ -119,7 +126,7 @@ export const TransactionExplorerView: React.FC<{
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => exportRecordsToExcel(combined, 'sales_intelligence_transactions.xlsx', 'xlsx')}
+            onClick={() => exportRecordsToExcel(combined, 'NUMIQ_transactions.xlsx', 'xlsx')}
             className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
           >
             <Download className="w-3.5 h-3.5" />
@@ -127,7 +134,7 @@ export const TransactionExplorerView: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => exportRecordsToExcel(combined, 'sales_intelligence_transactions.csv', 'csv')}
+            onClick={() => exportRecordsToExcel(combined, 'NUMIQ_transactions.csv', 'csv')}
             className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
           >
             <Download className="w-3.5 h-3.5" />
@@ -362,6 +369,7 @@ export const PdfReportsView: React.FC<{
   aiInsights: AiInsightsPayload | null;
 }> = (props) => {
   const [selected, setSelected] = useState<string[]>(PDF_SECTIONS.map((s) => s.id));
+  const [options, setOptions] = useState<PdfReportOptions>({ ...DEFAULT_PDF_OPTIONS });
   const [generatedNotice, setGeneratedNotice] = useState('');
   const [errorNotice, setErrorNotice] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
@@ -390,6 +398,7 @@ export const PdfReportsView: React.FC<{
         const urls = await renderExecutiveSlides({
           ...props,
           enabledSections: enabledOrderedSections.map((s) => s.id),
+          options,
         });
         if (!cancelled) {
           setPreviewSlides(
@@ -412,6 +421,7 @@ export const PdfReportsView: React.FC<{
     };
   }, [
     enabledOrderedSections,
+    options,
     props.periodLabel,
     props.settings.companyName,
     props.settings.logoDataUrl,
@@ -436,6 +446,7 @@ export const PdfReportsView: React.FC<{
       await generateManagementPdfReport({
         ...props,
         enabledSections: selected,
+        options,
       });
       setGeneratedNotice(
         `Visual executive slide-deck PDF downloaded (${selected.length} landscape slide${selected.length === 1 ? '' : 's'}) for ${props.periodLabel}.`
@@ -448,57 +459,75 @@ export const PdfReportsView: React.FC<{
   };
 
   const handleDownloadExcelPack = () => {
+    const bm = computeFyMonthlyBenchmark(props.monthlySeries);
+    const sheets: Array<{ name: string; rows: Record<string, string | number>[] }> = [
+      {
+        name: 'State_Wise',
+        rows: props.states.map((s) => ({
+          State: s.label,
+          'Gross Sales': s.grossInvoice,
+          Returns: s.returnInvoice,
+          'Net Sales': s.netInvoice,
+          'Taxable Net': s.netTaxable,
+          'Net GST': s.netGst,
+          'Share %': s.contributionPct,
+          'Return %': s.periodReturnPct,
+        })),
+      },
+      {
+        name: 'HSN_Wise',
+        rows: props.hsns.map((h) => ({
+          HSN: h.label,
+          'GST Rate %': h.gstRate ?? 0,
+          'Net Qty': h.netQty,
+          'Net Taxable': h.netTaxable,
+          'Net GST': h.netGst,
+          'Net Invoice': h.netInvoice,
+          'Return %': h.periodReturnPct,
+        })),
+      },
+      {
+        name: 'Product_Wise',
+        rows: props.products.map((p) => ({
+          Product: p.label,
+          'Gross Sales': p.grossInvoice,
+          Returns: p.returnInvoice,
+          'Net Sales': p.netInvoice,
+          'Net Qty': p.netQty,
+          'Return %': p.periodReturnPct,
+        })),
+      },
+      {
+        name: 'Monthly_Trend',
+        rows: props.monthlySeries.map((m) => ({
+          Month: m.label,
+          'Gross Sales': m.grossInvoice,
+          Returns: m.returnInvoice,
+          'Net Sales': m.netInvoice,
+          'Return %': m.returnPct,
+          Invoices: m.invoiceCount,
+        })),
+      },
+    ];
+    if (bm) {
+      sheets.push({
+        name: 'FY_Monthly_Avg',
+        rows: bm.varianceRows.map((r) => ({
+          Month: r.label,
+          'Gross Sales': r.grossInvoice,
+          Returns: r.returnInvoice,
+          'Net Sales': r.netInvoice,
+          'FY Avg Net': Math.round(bm.avg.netInvoice * 100) / 100,
+          'Variance vs FY Avg (INR)': Math.round(r.deltaNetAbs * 100) / 100,
+          'Variance vs FY Avg (%)': Math.round(r.deltaNetPct * 10) / 10,
+          'Return %': r.returnPct,
+          Invoices: r.invoiceCount,
+        })),
+      });
+    }
     exportSummaryTablesToExcel(
-      [
-        {
-          name: 'State_Wise',
-          rows: props.states.map((s) => ({
-            State: s.label,
-            'Gross Sales': s.grossInvoice,
-            Returns: s.returnInvoice,
-            'Net Sales': s.netInvoice,
-            'Taxable Net': s.netTaxable,
-            'Net GST': s.netGst,
-            'Share %': s.contributionPct,
-            'Return %': s.periodReturnPct,
-          })),
-        },
-        {
-          name: 'HSN_Wise',
-          rows: props.hsns.map((h) => ({
-            HSN: h.label,
-            'GST Rate %': h.gstRate ?? 0,
-            'Net Qty': h.netQty,
-            'Net Taxable': h.netTaxable,
-            'Net GST': h.netGst,
-            'Net Invoice': h.netInvoice,
-            'Return %': h.periodReturnPct,
-          })),
-        },
-        {
-          name: 'Product_Wise',
-          rows: props.products.map((p) => ({
-            Product: p.label,
-            'Gross Sales': p.grossInvoice,
-            Returns: p.returnInvoice,
-            'Net Sales': p.netInvoice,
-            'Net Qty': p.netQty,
-            'Return %': p.periodReturnPct,
-          })),
-        },
-        {
-          name: 'Monthly_Trend',
-          rows: props.monthlySeries.map((m) => ({
-            Month: m.label,
-            'Gross Sales': m.grossInvoice,
-            Returns: m.returnInvoice,
-            'Net Sales': m.netInvoice,
-            'Return %': m.returnPct,
-            Invoices: m.invoiceCount,
-          })),
-        },
-      ],
-      `Sales_Intelligence_Workbook_${props.periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.xlsx`
+      sheets,
+      `NUMIQ_Workbook_${props.periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.xlsx`
     );
   };
 
@@ -547,12 +576,15 @@ export const PdfReportsView: React.FC<{
       <div className="bg-[#FAF5F0] border border-[#E5D5C8] rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-[#421F15]">Choose Executive Slides ({selected.length} / {PDF_SECTIONS.length})</h3>
-          <div className="flex items-center gap-3 text-xs font-medium">
+          <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
             <button type="button" onClick={() => setSelected(PDF_SECTIONS.map((s) => s.id))} className="text-[#1B4332] hover:underline">
-              Select All (6)
+              Select All ({PDF_SECTIONS.length})
             </button>
-            <button type="button" onClick={() => setSelected(['overview', 'india_map', 'hsn_gst'])} className="text-[#5C2E21] hover:underline">
-              Core Deck (Overview + Map + Tax)
+            <button type="button" onClick={() => setSelected(['overview', 'vs_fy_avg', 'india_map', 'hsn_gst', 'insights_health'])} className="text-[#5C2E21] hover:underline">
+              Core Deck (5)
+            </button>
+            <button type="button" onClick={() => setSelected(['overview', 'vs_fy_avg', 'india_map', 'trends_waterfall', 'regional_zones', 'hsn_gst', 'insights_health'])} className="text-[#5C2E21] hover:underline">
+              Board Pack (7)
             </button>
             <button type="button" onClick={() => setSelected([])} className="text-[#6E5A51] hover:underline">
               Clear
@@ -584,6 +616,53 @@ export const PdfReportsView: React.FC<{
               </label>
             );
           })}
+        </div>
+
+        {/* Report Content & Data Options */}
+        <div className="pt-4 border-t border-[#E5D5C8] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-[#421F15]">Report Content &amp; Data Options</h4>
+            <div className="flex items-center gap-2">
+              <label htmlFor="pdf-prepared-by" className="text-[11px] font-medium text-[#6E5A51]">Prepared By:</label>
+              <input
+                id="pdf-prepared-by"
+                type="text"
+                value={options.preparedBy || ''}
+                onChange={(e) => setOptions((o) => ({ ...o, preparedBy: e.target.value }))}
+                placeholder="e.g. Finance Team"
+                className="h-7 px-2.5 text-xs bg-white border border-[#E5D5C8] rounded-md w-44 text-[#241814] placeholder:text-[#755E53]"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {([
+              { key: 'showFyAvgBenchmarks', title: 'FY Monthly Avg Benchmarks', desc: 'Overlay annual monthly average line on trend slides' },
+              { key: 'includeMetricTables', title: 'Compact Metric Tables', desc: 'Add detailed data tables on FY Avg, Weekday & Product slides' },
+              { key: 'includeTakeaways', title: 'Executive Takeaway Strips', desc: 'Show 3 concise insight callouts at the bottom of slides' },
+              { key: 'includeDataQualityNotes', title: 'Data Quality & Audit Notes', desc: 'Include signed adjustment & date alignment count in footer' },
+            ] as const).map((item) => {
+              const checked = options[item.key];
+              return (
+                <label
+                  key={item.key}
+                  className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-all ${
+                    checked ? 'border-[#5C2E21]/35 bg-white' : 'border-[#E5D5C8] bg-[#FAF5F0]/50 opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => setOptions((o) => ({ ...o, [item.key]: e.target.checked }))}
+                    className="mt-0.5 accent-[#5C2E21]"
+                  />
+                  <div>
+                    <div className="text-[11.5px] font-semibold text-[#241814]">{item.title}</div>
+                    <div className="text-[10.5px] text-[#6E5A51] leading-snug">{item.desc}</div>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
         </div>
       </div>
 

@@ -63,7 +63,7 @@ export const IndiaSalesMap: React.FC<IndiaSalesMapProps> = ({
             const isSelected = selectedState === st.name;
             const fill = getFill(row, isSelected);
             const val = row ? row[metricMode] : 0;
-            const isDarkFill = isSelected || (row && val / maxVal > 0.35);
+            const isDarkFill = isSelected || (row && val / maxVal > 0.45);
 
             return (
               <g
@@ -110,7 +110,7 @@ export const IndiaSalesMap: React.FC<IndiaSalesMapProps> = ({
             const isSelected = selectedState === st.name;
             const fill = getFill(row, isSelected);
             const val = row ? row[metricMode] : 0;
-            const isDarkFill = isSelected || (row && val / maxVal > 0.35);
+            const isDarkFill = isSelected || (row && val / maxVal > 0.45);
             return (
               <g
                 key={st.code}

@@ -855,13 +855,14 @@ function DashboardApp() {
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-10 w-14 rounded-lg bg-[#FDF8EE] border border-[#E8C589]/40 overflow-hidden flex items-center justify-center shrink-0 shadow-sm">
               <img
-                src="./assets/aistudio/Minimalist_NUMIQ_Logo_in_Green_and_Gold_2d71d532.png"
-                alt="NUMIQ"
-                className="w-full h-full object-contain scale-[1.28]"
+                src="./assets/numeriq_logo.jpg"
+                alt="NUMERIQ"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain scale-[1.22]"
               />
             </div>
             <span className="font-display font-bold text-base text-[#FAF5F0] tracking-[0.14em] truncate">
-              NUMIQ
+              NUMERIQ
             </span>
           </div>
           <button
@@ -961,8 +962,8 @@ function DashboardApp() {
             </button>
             <div className="flex items-center gap-2 text-xs text-[#6E5A51] truncate">
               <span className="hidden sm:inline font-display font-bold tracking-wider uppercase text-[#5C2E21] truncate max-w-[200px]">
-                {!settings.companyName || /^(your business name|my business|sales intelligence)$/i.test(settings.companyName.trim())
-                  ? 'NUMIQ'
+                {!settings.companyName || /^(your business name|my business|sales intelligence|numiq)$/i.test(settings.companyName.trim())
+                  ? 'NUMERIQ'
                   : settings.companyName}
               </span>
               <ChevronRight className="hidden sm:inline w-3.5 h-3.5 shrink-0 text-[#9C867B]" />
@@ -1052,67 +1053,80 @@ function DashboardApp() {
 
           {/* Empty State Onboarding when no data uploaded yet */}
           {!hasData && activeNav !== 'data-management' && activeNav !== 'settings' && activeNav !== 'segment-analysis' && activeNav !== 'gstr2b-upload' ? (
-            <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_22px_rgba(42,24,16,0.08)] rounded-2xl p-8 lg:p-12 max-w-3xl mx-auto mt-6">
-              <div className="max-w-xl">
-                <div className="mb-4 inline-flex items-center rounded-xl bg-[#FDF8EE] border border-[#E5D5C8] px-3 py-1.5 shadow-sm overflow-hidden">
-                  <img
-                    src="./assets/aistudio/Minimalist_NUMIQ_Logo_in_Green_and_Gold_2d71d532.png"
-                    alt="NUMIQ"
-                    className="h-14 w-auto object-contain"
-                  />
-                </div>
-                <h1 className="font-display text-2xl font-bold text-[#421F15] tracking-wide">
-                  NUMIQ
-                </h1>
-                <p className="text-sm text-[#59443B] mt-2 leading-relaxed">
-                  Upload your monthly Excel sales and sales return registers to automatically reconcile taxable value, CGST/SGST/IGST, order-matched return percentages, state &amp; HSN contributions, anomalies, and board-ready PDF reports.
-                </p>
+            <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_22px_rgba(42,24,16,0.08)] rounded-2xl p-8 lg:p-12 max-w-5xl mx-auto mt-6">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+                <div className="lg:col-span-7">
+                  <h1 className="font-display text-3xl font-bold text-[#421F15] tracking-wide">
+                    NUMERIQ
+                  </h1>
+                  <p className="text-sm text-[#59443B] mt-3 leading-relaxed">
+                    Upload your monthly Excel sales and sales return registers to automatically reconcile taxable value, CGST/SGST/IGST, order-matched return percentages, state &amp; HSN contributions, anomalies, and board-ready PDF reports.
+                  </p>
 
-                <div className="mt-6 flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setActiveNav('data-management')}
-                    className="h-10 px-5 inline-flex items-center gap-2 text-sm font-semibold bg-[#1B4332] text-white rounded-md hover:bg-[#122E22] shadow-sm"
-                  >
-                    <Upload className="w-4 h-4" />
-                    Upload Monthly Excel Files
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLoadDemo}
-                    className="h-10 px-5 inline-flex items-center gap-2 text-sm font-semibold bg-white border border-[#D6C1B0] text-[#421F15] rounded-md hover:bg-[#FAF5F0]"
-                  >
-                    <Database className="w-4 h-4" />
-                    Explore with Demo Data (6 Months)
-                  </button>
-                </div>
-
-                {!user && (
-                  <div className="mt-6 pt-5 border-t border-[#E5D5C8] text-xs text-[#59443B] flex flex-wrap items-center justify-between gap-3">
-                    <span>Sign in with Google to save your uploaded monthly datasets privately across sessions.</span>
+                  <div className="mt-6 flex flex-wrap items-center gap-3">
                     <button
                       type="button"
-                      onClick={handleSignIn}
-                      className="font-semibold text-[#5C2E21] hover:underline whitespace-nowrap"
+                      onClick={() => setActiveNav('data-management')}
+                      className="h-10 px-5 inline-flex items-center gap-2 text-sm font-semibold bg-[#1B4332] text-white rounded-md hover:bg-[#122E22] shadow-sm"
                     >
-                      Sign in with Google
+                      <Upload className="w-4 h-4" />
+                      Upload Monthly Excel Files
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLoadDemo}
+                      className="h-10 px-5 inline-flex items-center gap-2 text-sm font-semibold bg-white border border-[#D6C1B0] text-[#421F15] rounded-md hover:bg-[#FAF5F0]"
+                    >
+                      <Database className="w-4 h-4" />
+                      Explore with Demo Data (6 Months)
                     </button>
                   </div>
-                )}
 
-                <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4 pt-5 border-t border-slate-100 text-xs">
-                  <div>
-                    <div className="font-semibold text-slate-900">GST-Accurate Separation</div>
-                    <div className="text-slate-500 mt-0.5">Taxable value, CGST/SGST/IGST, and invoice totals never mixed.</div>
+                  {!user && (
+                    <div className="mt-6 pt-5 border-t border-[#E5D5C8] text-xs text-[#59443B] flex flex-wrap items-center justify-between gap-3">
+                      <span>Sign in with Google to save your uploaded monthly datasets privately across sessions.</span>
+                      <button
+                        type="button"
+                        onClick={handleSignIn}
+                        className="font-semibold text-[#5C2E21] hover:underline whitespace-nowrap"
+                      >
+                        Sign in with Google
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4 pt-5 border-t border-[#E5D5C8] text-xs">
+                    <div>
+                      <div className="font-semibold text-[#421F15]">GST-Accurate Separation</div>
+                      <div className="text-[#6E564C] mt-0.5">Taxable value, CGST/SGST/IGST, and invoice totals never mixed.</div>
+                    </div>
+                    <div>
+                      <div className="font-semibold text-[#421F15]">Order-Matched Return Tracking</div>
+                      <div className="text-[#6E564C] mt-0.5">Matches credit notes back to original invoices across months.</div>
+                    </div>
+                    <div>
+                      <div className="font-semibold text-[#421F15]">Raw Data Preservation</div>
+                      <div className="text-[#6E564C] mt-0.5">Retains original uploaded rows separately from normalized tables.</div>
+                    </div>
                   </div>
-                  <div>
-                    <div className="font-semibold text-slate-900">Order-Matched Return Tracking</div>
-                    <div className="text-slate-500 mt-0.5">Matches credit notes back to original invoices across months.</div>
-                  </div>
-                  <div>
-                    <div className="font-semibold text-slate-900">Raw Data Preservation</div>
-                    <div className="text-slate-500 mt-0.5">Retains original uploaded rows separately from normalized tables.</div>
-                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col items-center justify-center bg-[#FDF6E6] border border-[#E5D5C8] rounded-2xl px-6 py-8 lg:px-8 lg:py-10 shadow-[0_8px_28px_rgba(42,24,16,0.08)] text-center">
+                  <img
+                    src="./assets/numeriq_logo.jpg"
+                    alt="NUMERIQ"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-w-[300px] h-auto object-contain"
+                  />
+                  <div className="w-14 h-0.5 bg-[#C48A3A] rounded-full my-4" />
+                  <p className="font-display text-base lg:text-lg font-semibold text-[#1B4332] leading-snug tracking-tight">
+                    Every Number. Every Return.
+                    <br />
+                    Clearly Yours.
+                  </p>
+                  <p className="text-[11px] uppercase tracking-[0.18em] text-[#7A5E4B] font-medium mt-2">
+                    Precision Sales &amp; GST Intelligence
+                  </p>
                 </div>
               </div>
             </div>

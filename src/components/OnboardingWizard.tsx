@@ -48,7 +48,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   // Step 2: Company Master draft
   const [companyName, setCompanyName] = useState(
-    initialSettings.companyName && initialSettings.companyName !== 'NUMIQ'
+    initialSettings.companyName && !/^(numiq|numeriq)$/i.test(initialSettings.companyName.trim())
       ? initialSettings.companyName
       : ''
   );
@@ -217,13 +217,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             <div className="bg-[#FDF8EE] rounded-lg px-2 py-1 shrink-0">
               <img
-                src="./assets/aistudio/Minimalist_NUMIQ_Logo_in_Green_and_Gold_2d71d532.png"
-                alt="NUMIQ"
+                src="./assets/numeriq_logo.jpg"
+                alt="NUMERIQ"
+                referrerPolicy="no-referrer"
                 className="h-8 w-auto object-contain"
               />
             </div>
             <div className="min-w-0">
-              <div className="font-display text-lg font-bold tracking-wide leading-tight">NUMIQ Workspace Setup</div>
+              <div className="font-display text-lg font-bold tracking-wide leading-tight">NUMERIQ Workspace Setup</div>
               <div className="text-[11px] text-[#E5D5C8] truncate">Set up your business profile in under a minute</div>
             </div>
           </div>
@@ -288,7 +289,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           {step === 1 && (
             <div className="space-y-5">
               <div>
-                <h2 className="font-display text-xl font-bold text-[#421F15]">Welcome to NUMIQ</h2>
+                <h2 className="font-display text-xl font-bold text-[#421F15]">Welcome to NUMERIQ</h2>
                 <p className="text-sm text-[#59443B] mt-1">
                   Choose whether to sign in with Google to save your data privately in the cloud, or continue right away without signing in.
                 </p>

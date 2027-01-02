@@ -263,7 +263,7 @@ export const B2bAnalysisView: React.FC<B2bAnalysisViewProps> = ({
           })),
         },
       ],
-      'NUMIQ_B2B_Analysis.xlsx'
+      'NUMERIQ_B2B_Analysis.xlsx'
     );
   };
 
@@ -350,7 +350,7 @@ export const B2bAnalysisView: React.FC<B2bAnalysisViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => exportB2bLedger(filtered, 'NUMIQ_B2B_Ledger.xlsx', 'xlsx')}
+            onClick={() => exportB2bLedger(filtered, 'NUMERIQ_B2B_Ledger.xlsx', 'xlsx')}
             className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium bg-white border border-[#E5D5C8] hover:bg-[#FAF5F0] text-[#421F15] rounded-md whitespace-nowrap"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -989,7 +989,7 @@ export const B2bAnalysisView: React.FC<B2bAnalysisViewProps> = ({
               <dd className="text-right font-mono font-bold text-[#1B4332]">{formatINR(inspectRec.grandTotal)}</dd>
             </dl>
             <p className="text-[11px] text-[#6E5A51]">
-              * Shown solely to reconcile the original invoice document. <span className="font-mono">other_charges</span> is excluded from all NUMIQ B2B KPIs, charts, and analytical exports.
+              * Shown solely to reconcile the original invoice document. <span className="font-mono">other_charges</span> is excluded from all NUMERIQ B2B KPIs, charts, and analytical exports.
             </p>
           </div>
         </div>

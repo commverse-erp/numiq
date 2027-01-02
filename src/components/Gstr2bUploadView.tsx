@@ -738,7 +738,7 @@ export const Gstr2bUploadView: React.FC<Gstr2bUploadViewProps> = ({
           {gstr2bRows.length > 0 && (
             <button
               type="button"
-              onClick={() => exportB2bLedger(gstr2bRows, 'NUMIQ_GSTR2B_Purchases_All', 'xlsx')}
+              onClick={() => exportB2bLedger(gstr2bRows, 'NUMERIQ_GSTR2B_Purchases_All', 'xlsx')}
               className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-semibold bg-white border border-[#D6C1B0] text-[#421F15] rounded-md hover:bg-[#F5ECE5]"
             >
               <Download className="w-3.5 h-3.5" />
@@ -805,7 +805,7 @@ export const Gstr2bUploadView: React.FC<Gstr2bUploadViewProps> = ({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => exportB2bLedger(g.rows, `NUMIQ_GSTR2B_${g.monthKey}`, 'xlsx')}
+                          onClick={() => exportB2bLedger(g.rows, `NUMERIQ_GSTR2B_${g.monthKey}`, 'xlsx')}
                           className="p-1.5 text-[#59443B] hover:text-[#1B4332] hover:bg-[#EEF6F0] rounded"
                           title="Export month Excel"
                         >

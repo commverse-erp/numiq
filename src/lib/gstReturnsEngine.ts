@@ -870,7 +870,7 @@ export function exportGstr1Excel(report: GstReturnsReport, periodLabel: string) 
       'TCS Amount': r.tcsAmount,
     }))
   );
-  XLSX.writeFile(wb, `NUMIQ_GSTR1_${periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.xlsx`);
+  XLSX.writeFile(wb, `NUMERIQ_GSTR1_${periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.xlsx`);
 }
 
 export function exportGstr3bExcel(report: GstReturnsReport, periodLabel: string) {
@@ -927,12 +927,12 @@ export function exportGstr3bExcel(report: GstReturnsReport, periodLabel: string)
     { Metric: 'Closing Credit Ledger Carried Forward', IGST: report.finalSettlement.closingCreditLedger.igst, CGST: report.finalSettlement.closingCreditLedger.cgst, SGST: report.finalSettlement.closingCreditLedger.sgst, Total: report.finalSettlement.closingCreditLedger.total },
     { Metric: 'Closing Electronic Cash Ledger Balance', IGST: report.finalSettlement.closingCashLedger.igst, CGST: report.finalSettlement.closingCashLedger.cgst, SGST: report.finalSettlement.closingCashLedger.sgst, Total: report.finalSettlement.closingCashLedger.total },
   ]);
-  XLSX.writeFile(wb, `NUMIQ_GSTR3B_${periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.xlsx`);
+  XLSX.writeFile(wb, `NUMERIQ_GSTR3B_${periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.xlsx`);
 }
 
 export function exportGstr1Json(report: GstReturnsReport, periodLabel: string, gstin = '') {
   const payload = {
-    generatedBy: 'NUMIQ',
+    generatedBy: 'NUMERIQ',
     period: periodLabel,
     gstin: gstin || 'UNREGISTERED',
     gstr1: {
@@ -958,7 +958,7 @@ export function exportGstr1Json(report: GstReturnsReport, periodLabel: string, g
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `NUMIQ_GST_R1_3B_${periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.json`;
+  a.download = `NUMERIQ_GST_R1_3B_${periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }

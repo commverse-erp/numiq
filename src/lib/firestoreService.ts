@@ -30,7 +30,7 @@ import { safeSlug } from './format';
 const CHUNK_SIZE = 180; // Safely under 1MB Firestore document limit and <= 250 rules cap
 
 export const DEFAULT_SETTINGS: UserSettings = {
-  companyName: 'NUMIQ',
+  companyName: 'NUMERIQ',
   gstin: '',
   businessState: '',
   businessStateCode: '',
@@ -82,7 +82,10 @@ export async function loadUserSettings(uid: string): Promise<UserSettings> {
     if (!snap.exists()) return DEFAULT_SETTINGS;
     const d = snap.data();
     return {
-      companyName: typeof d.companyName === 'string' ? d.companyName : DEFAULT_SETTINGS.companyName,
+      companyName:
+        typeof d.companyName === 'string' && d.companyName.trim().toUpperCase() !== 'NUMIQ'
+          ? d.companyName
+          : DEFAULT_SETTINGS.companyName,
       gstin: typeof d.gstin === 'string' ? d.gstin : '',
       businessState: typeof d.businessState === 'string' ? d.businessState : '',
       businessStateCode: typeof d.businessStateCode === 'string' ? d.businessStateCode : '',
@@ -98,7 +101,7 @@ export async function loadUserSettings(uid: string): Promise<UserSettings> {
         : DEFAULT_SETTINGS.trackedGstRates,
       onboardingCompleted: typeof d.onboardingCompleted === 'boolean'
         ? d.onboardingCompleted
-        : Boolean(d.companyName && d.companyName !== 'NUMIQ'),
+        : Boolean(d.companyName && !/^(numiq|numeriq)$/i.test(String(d.companyName).trim())),
       defaultTaxMode: d.defaultTaxMode === 'inclusive' ? 'inclusive' : 'exclusive',
       logoDataUrl: typeof d.logoDataUrl === 'string' ? d.logoDataUrl : '',
       currency: 'INR',
@@ -120,7 +123,7 @@ export async function saveUserSettings(uid: string, settings: UserSettings): Pro
       ? Math.max(0, Math.min(28, Math.round(settings.tcsRate * 1000) / 1000))
       : 0.5;
     const payload = {
-      companyName: settings.companyName.trim().slice(0, 120) || 'NUMIQ',
+      companyName: settings.companyName.trim().slice(0, 120) || 'NUMERIQ',
       gstin: settings.gstin.trim().toUpperCase().slice(0, 20),
       businessState: (settings.businessState || '').trim().slice(0, 64),
       businessStateCode: (settings.businessStateCode || '').trim().slice(0, 4),

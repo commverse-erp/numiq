@@ -134,7 +134,7 @@ export const TransactionExplorerView: React.FC<{
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => exportRecordsToExcel(combined, 'NUMIQ_transactions.xlsx', 'xlsx')}
+            onClick={() => exportRecordsToExcel(combined, 'NUMERIQ_transactions.xlsx', 'xlsx')}
             className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
           >
             <Download className="w-3.5 h-3.5" />
@@ -142,7 +142,7 @@ export const TransactionExplorerView: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => exportRecordsToExcel(combined, 'NUMIQ_transactions.csv', 'csv')}
+            onClick={() => exportRecordsToExcel(combined, 'NUMERIQ_transactions.csv', 'csv')}
             className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
           >
             <Download className="w-3.5 h-3.5" />
@@ -601,7 +601,7 @@ export const PdfReportsView: React.FC<{
     }
     exportSummaryTablesToExcel(
       sheets,
-      `NUMIQ_Workbook_${props.periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.xlsx`
+      `NUMERIQ_Workbook_${props.periodLabel.replace(/[^a-zA-Z0-9]+/g, '_')}.xlsx`
     );
   };
 

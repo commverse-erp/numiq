@@ -256,12 +256,12 @@ function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: number, ma
   return lines;
 }
 
-const NUMIQ_LOGO_SRC = './assets/aistudio/Minimalist_NUMIQ_Logo_in_Green_and_Gold_2d71d532.png';
+const NUMERIQ_LOGO_SRC = './assets/numeriq_logo.jpg';
 
 function resolveBrandName(name?: string): string {
   const trimmed = (name || '').trim();
-  if (!trimmed || /^(your business name|my business|sales intelligence)$/i.test(trimmed)) {
-    return 'NUMIQ';
+  if (!trimmed || /^(your business name|my business|sales intelligence|numiq)$/i.test(trimmed)) {
+    return 'NUMERIQ';
   }
   return trimmed;
 }
@@ -283,7 +283,7 @@ function drawSlideFooter(
   ctx.font = `500 13px ${FONT_SANS}`;
   ctx.textAlign = 'left';
   const prep = extra?.preparedBy?.trim() ? `  ·  Prepared by ${extra.preparedBy.trim()}` : '';
-  const brandLabel = company.toUpperCase() === 'NUMIQ' ? 'NUMIQ' : `${company}  ·  NUMIQ`;
+  const brandLabel = company.toUpperCase() === 'NUMERIQ' ? 'NUMERIQ' : `${company}  ·  NUMERIQ`;
   const leftText = `${brandLabel}  ·  ${period}${prep}${isDemo ? '  ·  DEMO DATA' : ''}`;
   ctx.fillText(truncateText(ctx, leftText, SLIDE_W - 360), 44, SLIDE_H - 16);
   if (extra?.dataQualityNote) {
@@ -446,10 +446,10 @@ async function drawSlideOverview(input: PdfReportInput, pageNum: number, totalPa
   // Top Masthead Card
   drawCard(ctx, 42, 32, SLIDE_W - 84, 118, { fill: THEME.cream, radius: 22, shadow: true });
 
-  // Optional uploaded logo or default NUMIQ logo inside masthead
+  // Optional uploaded logo or default NUMERIQ logo inside masthead
   const logoSrc = settings.logoDataUrl && settings.logoDataUrl.startsWith('data:image/')
     ? settings.logoDataUrl
-    : NUMIQ_LOGO_SRC;
+    : NUMERIQ_LOGO_SRC;
   let hasLogo = false;
   try {
     const img = await loadImage(logoSrc);
@@ -3106,5 +3106,5 @@ export async function generateManagementPdfReport(input: PdfReportInput): Promis
   });
 
   const filePeriod = input.periodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
-  doc.save(`NUMIQ_Executive_Deck_${filePeriod}.pdf`);
+  doc.save(`NUMERIQ_Executive_Deck_${filePeriod}.pdf`);
 }

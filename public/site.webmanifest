@@ -1,0 +1,23 @@
+{
+  "name": "NUMERIQ",
+  "short_name": "NUMERIQ",
+  "description": "GST-accurate sales analytics, order-matched return tracking, GSTR-1/2B/3B reconciliation, and executive PDF reporting.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FDF6E6",
+  "theme_color": "#1B4332",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

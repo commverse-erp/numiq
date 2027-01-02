@@ -1,6 +1,6 @@
 {
-  "name": "NUMIQ",
-  "description": "NUMIQ — GST-accurate sales analytics, order-matched return tracking, FY monthly average benchmarks, and executive PDF reporting.",
+  "name": "NUMERIQ",
+  "description": "NUMERIQ — GST-accurate sales analytics, order-matched return tracking, FY monthly average benchmarks, and executive PDF reporting.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

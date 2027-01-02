@@ -5,13 +5,13 @@ import {
   BarChart3,
   CalendarClock,
   ChevronRight,
-  Compass,
   Database,
   FileSpreadsheet,
   FileText,
+  FileUp,
   GitCompareArrows,
+  Landmark,
   LayoutDashboard,
-  Layers,
   LogIn,
   LogOut,
   MapPin,
@@ -19,6 +19,7 @@ import {
   Package,
   RefreshCw,
   RotateCcw,
+  Scale,
   Settings,
   TrendingUp,
   Upload,
@@ -26,15 +27,21 @@ import {
 } from 'lucide-react';
 import { auth, formatFirebaseError, googleProvider, testConnection } from './lib/firebase';
 import {
+  DEFAULT_GST_LEDGER_BALANCES,
   DEFAULT_SETTINGS,
+  deleteAllB2bRecords,
   deleteMonthDataset,
   deleteSavedView,
+  loadAllB2bRecords,
   loadAllMonths,
   loadAnomalyReviews,
+  loadGstLedgerBalances,
   loadSavedViews,
   loadUserSettings,
   saveAnomalyReview,
+  saveB2bRecords,
   saveCustomView,
+  saveGstLedgerBalances,
   saveMonthDataset,
   saveUserSettings,
   toggleMonthArchived,
@@ -56,29 +63,37 @@ import {
   getFilterOptions,
   getPreviousPeriodSlices,
 } from './lib/calculationEngine';
-import { generateDemoDatasets } from './lib/demoData';
-import { formatINR, formatNumber, formatPercent, getMonthLabel } from './lib/format';
+import { b2bRecordsToSalesRecords } from './lib/b2bAnalytics';
+import { generateDemoB2bRecords, generateDemoDatasets } from './lib/demoData';
+import { formatINR, formatNumber, formatPercent, getMonthLabel, round2 } from './lib/format';
 import type {
   AnomalyStatus,
+  B2bRecord,
+  B2bTxnType,
   FilterState,
+  GstLedgerBalances,
   KpiMetric,
   MonthDataset,
   NavSection,
+  RecordKind,
+  SalesRecord,
   SavedView,
   UserSettings,
 } from './types/sales';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FilterBar } from './components/FilterBar';
 import { DataManagementView } from './components/DataManagementView';
+import { SegmentAnalysisView } from './components/SegmentAnalysisView';
+import { OnboardingWizard } from './components/OnboardingWizard';
+import { GstReturnsView } from './components/GstReturnsView';
+import { Gstr2bUploadView } from './components/Gstr2bUploadView';
 import {
-  NetSalesView,
   OverviewView,
   ReturnsAnalysisView,
   SalesAnalysisView,
 } from './components/OverviewAndCoreViews';
 import {
-  HsnAnalysisView,
-  ProductAnalysisView,
+  ProductHsnAnalysisView,
   StateAnalysisView,
   TimeAnalysisView,
 } from './components/DimensionViews';
@@ -101,18 +116,29 @@ const NAV_GROUPS: {
     label: 'Executive',
     items: [
       { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-      { id: 'sales-analysis', label: 'Sales Analysis', icon: BarChart3 },
+      { id: 'sales-analysis', label: 'Sales & Net Revenue', icon: BarChart3 },
       { id: 'returns-analysis', label: 'Sales Returns', icon: RotateCcw },
-      { id: 'net-sales', label: 'Net Sales', icon: Compass },
     ],
   },
   {
     label: 'Dimensions',
     items: [
       { id: 'state-analysis', label: 'State-Wise', icon: MapPin },
-      { id: 'hsn-analysis', label: 'HSN-Wise', icon: Layers },
-      { id: 'product-analysis', label: 'Product Analysis', icon: Package },
+      { id: 'product-hsn-analysis', label: 'Products & HSN', icon: Package },
       { id: 'time-analysis', label: 'Time Analysis', icon: CalendarClock },
+    ],
+  },
+  {
+    label: 'B2B & B2C',
+    items: [
+      { id: 'segment-analysis', label: 'B2B vs B2C Split', icon: Scale },
+    ],
+  },
+  {
+    label: 'GST & Tax',
+    items: [
+      { id: 'gstr2b-upload', label: 'GSTR-2B Upload', icon: FileUp },
+      { id: 'gst-returns', label: 'GST Returns (R1 & 3B)', icon: Landmark },
     ],
   },
   {
@@ -136,6 +162,55 @@ const NAV_GROUPS: {
 
 const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
 
+const GUEST_SETTINGS_KEY = 'numiq_guest_settings_v1';
+const GUEST_GST_LEDGER_KEY = 'numiq_gst_ledger_v1';
+
+function readGuestGstLedger(): GstLedgerBalances {
+  try {
+    const raw = window.localStorage.getItem(GUEST_GST_LEDGER_KEY);
+    if (!raw) return DEFAULT_GST_LEDGER_BALANCES;
+    return { ...DEFAULT_GST_LEDGER_BALANCES, ...(JSON.parse(raw) as Partial<GstLedgerBalances>) };
+  } catch {
+    return DEFAULT_GST_LEDGER_BALANCES;
+  }
+}
+
+function writeGuestGstLedger(b: GstLedgerBalances) {
+  try {
+    window.localStorage.setItem(GUEST_GST_LEDGER_KEY, JSON.stringify(b));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readGuestSettings(): UserSettings {
+  try {
+    const raw = window.localStorage.getItem(GUEST_SETTINGS_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<UserSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      tcsRate:
+        typeof parsed.tcsRate === 'number' && Number.isFinite(parsed.tcsRate)
+          ? Math.max(0, Math.min(28, parsed.tcsRate))
+          : DEFAULT_SETTINGS.tcsRate,
+      autoCalculateTcs:
+        typeof parsed.autoCalculateTcs === 'boolean' ? parsed.autoCalculateTcs : DEFAULT_SETTINGS.autoCalculateTcs,
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function writeGuestSettings(s: UserSettings) {
+  try {
+    window.localStorage.setItem(GUEST_SETTINGS_KEY, JSON.stringify(s));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function DashboardApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -145,9 +220,15 @@ function DashboardApp() {
 
   const [activeNav, setActiveNav] = useState<NavSection>('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardStartStep, setWizardStartStep] = useState<1 | 2 | 3 | 4>(1);
+  const [wizardDismissed, setWizardDismissed] = useState(false);
 
   const [months, setMonths] = useState<MonthDataset[]>([]);
-  const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
+  const [b2bRecords, setB2bRecords] = useState<B2bRecord[]>([]);
+  const [gstLedgerBalances, setGstLedgerBalances] = useState<GstLedgerBalances>(() => readGuestGstLedger());
+  const [gstReturnsInitialTab, setGstReturnsInitialTab] = useState<'gstr1' | 'gstr3b'>('gstr1');
+  const [settings, setSettings] = useState<UserSettings>(() => readGuestSettings());
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [anomalyReviews, setAnomalyReviews] = useState<Record<string, { status: AnomalyStatus; note?: string }>>({});
   const [savedViews, setSavedViews] = useState<SavedView[]>([]);
@@ -162,31 +243,67 @@ function DashboardApp() {
     try {
       // Ensure Firebase ID token is propagated before firing Firestore queries right after popup login
       await u.getIdToken();
-      const [loadedMonths, loadedSettings, loadedReviews, loadedViews] = await Promise.all([
+      const [loadedMonths, loadedSettings, loadedReviews, loadedViews, loadedB2b, loadedLedger] = await Promise.all([
         loadAllMonths(u.uid),
         loadUserSettings(u.uid),
         loadAnomalyReviews(u.uid),
         loadSavedViews(u.uid),
+        loadAllB2bRecords(u.uid).catch(() => [] as B2bRecord[]),
+        loadGstLedgerBalances(u.uid).catch(() => DEFAULT_GST_LEDGER_BALANCES),
       ]);
       setMonths(loadedMonths);
+      setB2bRecords(loadedB2b);
+      setGstLedgerBalances(loadedLedger);
       setSettings(loadedSettings);
       setAnomalyReviews(loadedReviews);
-      setSavedViews(loadedViews);
+      setSavedViews(
+        loadedViews.map((v) => ({
+          ...v,
+          filters: {
+            ...DEFAULT_FILTERS,
+            ...v.filters,
+            salesTypes: v.filters?.salesTypes || [],
+            ecos: v.filters?.ecos || [],
+            registerScope: v.filters?.registerScope || 'all',
+          },
+        }))
+      );
+      if (loadedMonths.length === 0 && loadedB2b.length === 0 && !loadedSettings.onboardingCompleted) {
+        setWizardStartStep(2);
+        setWizardOpen(true);
+      }
     } catch (err) {
       const friendly = formatFirebaseError(err);
       if (retryOnPerm && friendly.isPermissionDenied) {
         try {
           await u.getIdToken(true);
-          const [loadedMonths, loadedSettings, loadedReviews, loadedViews] = await Promise.all([
+          const [loadedMonths, loadedSettings, loadedReviews, loadedViews, loadedB2b] = await Promise.all([
             loadAllMonths(u.uid),
             loadUserSettings(u.uid),
             loadAnomalyReviews(u.uid),
             loadSavedViews(u.uid),
+            loadAllB2bRecords(u.uid).catch(() => [] as B2bRecord[]),
           ]);
           setMonths(loadedMonths);
+          setB2bRecords(loadedB2b);
           setSettings(loadedSettings);
           setAnomalyReviews(loadedReviews);
-          setSavedViews(loadedViews);
+          setSavedViews(
+            loadedViews.map((v) => ({
+              ...v,
+              filters: {
+                ...DEFAULT_FILTERS,
+                ...v.filters,
+                salesTypes: v.filters?.salesTypes || [],
+                ecos: v.filters?.ecos || [],
+                registerScope: v.filters?.registerScope || 'all',
+              },
+            }))
+          );
+          if (loadedMonths.length === 0 && loadedB2b.length === 0 && !loadedSettings.onboardingCompleted) {
+            setWizardStartStep(2);
+            setWizardOpen(true);
+          }
           return;
         } catch (retryErr) {
           console.error('Error loading user data after token refresh:', retryErr);
@@ -212,6 +329,13 @@ function DashboardApp() {
       setAuthReady(true);
       if (u) {
         await loadWorkspaceData(u);
+      } else {
+        const guest = readGuestSettings();
+        setSettings(guest);
+        if (!guest.onboardingCompleted) {
+          setWizardStartStep(1);
+          setWizardOpen(true);
+        }
       }
     });
     return unsub;
@@ -238,6 +362,7 @@ function DashboardApp() {
     await signOut(auth);
     setAuthError('');
     setMonths([]);
+    setB2bRecords([]);
     setSavedViews([]);
     setAnomalyReviews({});
     setSettings(DEFAULT_SETTINGS);
@@ -245,9 +370,40 @@ function DashboardApp() {
   };
 
   // ================= CENTRALIZED CALCULATION LAYER =================
-  const { sales: allSales, returns: allReturns } = useMemo(
+  const { sales: b2cSalesAll, returns: b2cReturnsAll } = useMemo(
     () => flattenDatasets(months, filters.includeArchived),
     [months, filters.includeArchived]
+  );
+
+  const sellerStateCode = useMemo(
+    () =>
+      settings.gstin && /^\d{2}/.test(settings.gstin)
+        ? settings.gstin.slice(0, 2)
+        : settings.businessStateCode || undefined,
+    [settings.gstin, settings.businessStateCode]
+  );
+
+  const tcsConfig = useMemo(
+    () => ({
+      autoCalculateTcs: settings.autoCalculateTcs ?? true,
+      tcsRate: typeof settings.tcsRate === 'number' && Number.isFinite(settings.tcsRate) ? settings.tcsRate : 0.5,
+    }),
+    [settings.autoCalculateTcs, settings.tcsRate]
+  );
+
+  const { sales: b2bSalesConverted, returns: b2bReturnsConverted } = useMemo(
+    () => b2bRecordsToSalesRecords(b2bRecords, sellerStateCode),
+    [b2bRecords, sellerStateCode]
+  );
+
+  // Unified Sales & Returns across BOTH B2B and B2C / ECO registers (filtered via global FilterBar!)
+  const allSales = useMemo(
+    () => [...b2cSalesAll, ...b2bSalesConverted],
+    [b2cSalesAll, b2bSalesConverted]
+  );
+  const allReturns = useMemo(
+    () => [...b2cReturnsAll, ...b2bReturnsConverted],
+    [b2cReturnsAll, b2bReturnsConverted]
   );
 
   const filterOptions = useMemo(
@@ -261,26 +417,36 @@ function DashboardApp() {
   const filteredReturns = useMemo(() => applyFilters(allReturns, filters), [allReturns, filters]);
 
   const { prevSales, prevReturns, prevLabel } = useMemo(
-    () => getPreviousPeriodSlices(months, filters),
-    [months, filters]
+    () => getPreviousPeriodSlices(months, filters, b2bSalesConverted, b2bReturnsConverted),
+    [months, filters, b2bSalesConverted, b2bReturnsConverted]
   );
 
   const prevMetrics = useMemo(
-    () => (prevSales.length > 0 || prevReturns.length > 0 ? computePeriodMetrics(prevSales, prevReturns, allSalesIndex) : null),
-    [prevSales, prevReturns, allSalesIndex]
+    () =>
+      prevSales.length > 0 || prevReturns.length > 0
+        ? computePeriodMetrics(prevSales, prevReturns, allSalesIndex, null, tcsConfig)
+        : null,
+    [prevSales, prevReturns, allSalesIndex, tcsConfig]
   );
 
   const currentMetrics = useMemo(
-    () => computePeriodMetrics(filteredSales, filteredReturns, allSalesIndex, prevMetrics?.netInvoice ?? null),
-    [filteredSales, filteredReturns, allSalesIndex, prevMetrics]
+    () =>
+      computePeriodMetrics(
+        filteredSales,
+        filteredReturns,
+        allSalesIndex,
+        prevMetrics?.netInvoice ?? null,
+        tcsConfig
+      ),
+    [filteredSales, filteredReturns, allSalesIndex, prevMetrics, tcsConfig]
   );
 
-  const dailySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'daily'), [filteredSales, filteredReturns]);
-  const weeklySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'weekly'), [filteredSales, filteredReturns]);
-  const monthlySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'monthly'), [filteredSales, filteredReturns]);
-  const fullMonthlySeries = useMemo(() => buildTimeSeries(allSales, allReturns, 'monthly'), [allSales, allReturns]);
-  const quarterlySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'quarterly'), [filteredSales, filteredReturns]);
-  const fySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'fy'), [filteredSales, filteredReturns]);
+  const dailySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'daily', tcsConfig), [filteredSales, filteredReturns, tcsConfig]);
+  const weeklySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'weekly', tcsConfig), [filteredSales, filteredReturns, tcsConfig]);
+  const monthlySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'monthly', tcsConfig), [filteredSales, filteredReturns, tcsConfig]);
+  const fullMonthlySeries = useMemo(() => buildTimeSeries(allSales, allReturns, 'monthly', tcsConfig), [allSales, allReturns, tcsConfig]);
+  const quarterlySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'quarterly', tcsConfig), [filteredSales, filteredReturns, tcsConfig]);
+  const fySeries = useMemo(() => buildTimeSeries(filteredSales, filteredReturns, 'fy', tcsConfig), [filteredSales, filteredReturns, tcsConfig]);
 
   const stateRows = useMemo(
     () => buildContributorBreakdown(filteredSales, filteredReturns, prevSales, prevReturns, 'state', allReturns),
@@ -300,6 +466,14 @@ function DashboardApp() {
   );
   const gstSlabRows = useMemo(
     () => buildContributorBreakdown(filteredSales, filteredReturns, prevSales, prevReturns, 'gstRate', allReturns),
+    [filteredSales, filteredReturns, prevSales, prevReturns, allReturns]
+  );
+  const salesTypeRows = useMemo(
+    () => buildContributorBreakdown(filteredSales, filteredReturns, prevSales, prevReturns, 'salesType', allReturns),
+    [filteredSales, filteredReturns, prevSales, prevReturns, allReturns]
+  );
+  const ecoRows = useMemo(
+    () => buildContributorBreakdown(filteredSales, filteredReturns, prevSales, prevReturns, 'eco', allReturns),
     [filteredSales, filteredReturns, prevSales, prevReturns, allReturns]
   );
 
@@ -330,8 +504,8 @@ function DashboardApp() {
     [currentMetrics, prevMetrics, prevLabel, stateRows, hsnRows, productRows, dailySeries]
   );
 
-  const hasDemoData = months.some((m) => m.isDemo);
-  const hasData = months.length > 0 && (allSales.length > 0 || allReturns.length > 0);
+  const hasDemoData = months.some((m) => m.isDemo) || b2bRecords.some((r) => r.isDemo);
+  const hasData = (months.length > 0 && (b2cSalesAll.length > 0 || b2cReturnsAll.length > 0)) || b2bRecords.length > 0;
 
   const periodLabel = useMemo(() => {
     if (filters.dateFrom || filters.dateTo) return `${filters.dateFrom || 'Start'} to ${filters.dateTo || 'End'}`;
@@ -379,11 +553,16 @@ function DashboardApp() {
 
   const handleLoadDemo = async () => {
     const demoMonths = generateDemoDatasets();
+    const demoB2b = generateDemoB2bRecords();
     setMonths((prev) => {
       const nonDemo = prev.filter((m) => !m.isDemo);
       const existingKeys = new Set(nonDemo.map((m) => m.monthKey));
       const merged = [...nonDemo, ...demoMonths.filter((d) => !existingKeys.has(d.monthKey))];
       return merged.sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+    });
+    setB2bRecords((prev) => {
+      const nonDemo = prev.filter((r) => !r.isDemo);
+      return nonDemo.length > 0 ? nonDemo : demoB2b;
     });
     setFilters(DEFAULT_FILTERS);
     if (user) {
@@ -391,6 +570,10 @@ function DashboardApp() {
       try {
         for (const dm of demoMonths) {
           await saveMonthDataset(user.uid, dm);
+        }
+        const existingRealB2b = b2bRecords.some((r) => !r.isDemo);
+        if (!existingRealB2b) {
+          await saveB2bRecords(user.uid, demoB2b, { fileName: 'DEMO_B2B_Register_FY25-26.xlsx', isDemo: true });
         }
       } finally {
         setLoadingData(false);
@@ -400,10 +583,137 @@ function DashboardApp() {
 
   const handleRemoveDemo = async () => {
     const demoKeys = months.filter((m) => m.isDemo).map((m) => m.monthKey);
+    const nonDemoB2b = b2bRecords.filter((r) => !r.isDemo);
     setMonths((prev) => prev.filter((m) => !m.isDemo));
+    setB2bRecords(nonDemoB2b);
     if (user) {
       for (const mk of demoKeys) {
         await deleteMonthDataset(user.uid, mk);
+      }
+      if (nonDemoB2b.length === 0 && b2bRecords.some((r) => r.isDemo)) {
+        await deleteAllB2bRecords(user.uid);
+      } else if (nonDemoB2b.length !== b2bRecords.length) {
+        await saveB2bRecords(user.uid, nonDemoB2b, { fileName: 'B2B_Register.xlsx', isDemo: false });
+      }
+    }
+  };
+
+  const handleSaveB2b = async (records: B2bRecord[], meta: { fileName: string; isDemo: boolean }) => {
+    setB2bRecords(records);
+    if (user) {
+      await saveB2bRecords(user.uid, records, meta);
+    }
+  };
+
+  const handleClearB2b = async () => {
+    setB2bRecords([]);
+    if (user) {
+      await deleteAllB2bRecords(user.uid);
+    }
+  };
+
+  // Granular B2C / ECO sheet & entry edit/delete handlers
+  const handleUpdateMonthEntries = async (monthKey: string, kind: RecordKind, updated: SalesRecord[]) => {
+    let targetDataset: MonthDataset | undefined;
+    setMonths((prev) =>
+      prev.map((m) => {
+        if (m.monthKey !== monthKey) return m;
+        const nextSales = kind === 'sales' ? updated : m.sales;
+        const nextReturns = kind === 'returns' ? updated : m.returns;
+        const dq = { ...m.dataQualitySummary };
+        const rows = kind === 'sales' ? nextSales : nextReturns;
+        dq[kind] = {
+          totalRows: rows.length,
+          importedRows: rows.length,
+          skippedRows: 0,
+          blankFieldCount: 0,
+          duplicateCount: rows.filter((r) => r.isDuplicate).length,
+          invalidDateCount: 0,
+          clampedDateCount: rows.filter((r) => r.dateAdjustedToMonthStart).length,
+          missingHsnCount: rows.filter((r) => !r.hsnCode).length,
+          missingStateCount: rows.filter((r) => r.state === 'Unspecified').length,
+          gstMismatchCount: 0,
+          stateGstinMismatchCount: 0,
+          unexpectedGstRateCount: 0,
+          negativeValueCount: rows.filter((r) => r.isNegativeSource).length,
+          positiveTotalValue: round2(rows.filter((r) => r.totalInvoiceValue >= 0).reduce((a, b) => a + b.totalInvoiceValue, 0)),
+          negativeTotalValue: round2(rows.filter((r) => r.totalInvoiceValue < 0).reduce((a, b) => a + b.totalInvoiceValue, 0)),
+          consolidatedTotalValue: round2(rows.reduce((a, b) => a + b.totalInvoiceValue, 0)),
+          unmappedColumns: dq[kind]?.unmappedColumns || [],
+          issues: [],
+        };
+        targetDataset = {
+          ...m,
+          sales: nextSales,
+          returns: nextReturns,
+          salesRowCount: nextSales.length,
+          returnsRowCount: nextReturns.length,
+          dataQualitySummary: dq,
+        };
+        return targetDataset;
+      })
+    );
+    if (user && targetDataset) {
+      await saveMonthDataset(user.uid, targetDataset);
+    }
+  };
+
+  const handleDeleteMonthSheet = async (monthKey: string, kind: RecordKind) => {
+    const existing = months.find((m) => m.monthKey === monthKey);
+    if (!existing) return;
+    const otherEmpty = kind === 'sales' ? existing.returns.length === 0 : existing.sales.length === 0;
+    if (otherEmpty) {
+      await handleDeleteMonth(monthKey);
+      return;
+    }
+    const updated: MonthDataset = {
+      ...existing,
+      sales: kind === 'sales' ? [] : existing.sales,
+      returns: kind === 'returns' ? [] : existing.returns,
+      rawSales: kind === 'sales' ? [] : existing.rawSales,
+      rawReturns: kind === 'returns' ? [] : existing.rawReturns,
+      salesFileName: kind === 'sales' ? '' : existing.salesFileName,
+      returnsFileName: kind === 'returns' ? '' : existing.returnsFileName,
+      salesRowCount: kind === 'sales' ? 0 : existing.sales.length,
+      returnsRowCount: kind === 'returns' ? 0 : existing.returns.length,
+    };
+    setMonths((prev) => prev.map((m) => (m.monthKey === monthKey ? updated : m)));
+    if (user) {
+      await saveMonthDataset(user.uid, updated);
+    }
+  };
+
+  // Granular B2B month + transaction type sheet & entry edit/delete handlers
+  const handleUpdateB2bSheetEntries = async (
+    monthKey: string,
+    txnFilter: B2bTxnType | 'ALL',
+    updated: B2bRecord[]
+  ) => {
+    const kept = b2bRecords.filter(
+      (r) => !(r.monthKey === monthKey && (txnFilter === 'ALL' || r.txnType === txnFilter))
+    );
+    const next = [...kept, ...updated];
+    setB2bRecords(next);
+    if (user) {
+      await saveB2bRecords(user.uid, next, {
+        fileName: 'B2B_Register.xlsx',
+        isDemo: next.every((r) => r.isDemo),
+      });
+    }
+  };
+
+  const handleDeleteB2bSheet = async (monthKey: string, txnFilter: B2bTxnType | 'ALL') => {
+    const next = b2bRecords.filter(
+      (r) => !(r.monthKey === monthKey && (txnFilter === 'ALL' || r.txnType === txnFilter))
+    );
+    setB2bRecords(next);
+    if (user) {
+      if (next.length === 0) await deleteAllB2bRecords(user.uid);
+      else {
+        await saveB2bRecords(user.uid, next, {
+          fileName: 'B2B_Register.xlsx',
+          isDemo: next.every((r) => r.isDemo),
+        });
       }
     }
   };
@@ -417,8 +727,34 @@ function DashboardApp() {
 
   const handleSaveSettings = async (next: UserSettings) => {
     setSettings(next);
+    writeGuestSettings(next);
     if (user) {
       await saveUserSettings(user.uid, next);
+    }
+  };
+
+  const handleSaveGstLedgerBalances = async (next: GstLedgerBalances) => {
+    setGstLedgerBalances(next);
+    writeGuestGstLedger(next);
+    if (user) {
+      await saveGstLedgerBalances(user.uid, next);
+    }
+  };
+
+  const handleCompleteOnboarding = async (
+    nextSettings: UserSettings,
+    nextAction: 'upload' | 'demo' | 'dashboard'
+  ) => {
+    await handleSaveSettings({ ...nextSettings, onboardingCompleted: true });
+    setWizardOpen(false);
+    setWizardDismissed(true);
+    if (nextAction === 'upload') {
+      setActiveNav('data-management');
+    } else if (nextAction === 'demo') {
+      await handleLoadDemo();
+      setActiveNav('overview');
+    } else {
+      setActiveNav('overview');
     }
   };
 
@@ -450,7 +786,7 @@ function DashboardApp() {
     }
   };
 
-  const handleDrillDown = (type: 'state' | 'product' | 'hsn' | 'invoice', value: string) => {
+  const handleDrillDown = (type: 'state' | 'product' | 'hsn' | 'invoice' | 'salesType' | 'eco', value: string) => {
     if (type === 'state') {
       setFilters((f) => ({ ...f, states: [value] }));
       setExplorerSeedSearch('');
@@ -459,6 +795,12 @@ function DashboardApp() {
       setExplorerSeedSearch('');
     } else if (type === 'hsn') {
       setFilters((f) => ({ ...f, hsnCodes: [value] }));
+      setExplorerSeedSearch('');
+    } else if (type === 'salesType') {
+      setFilters((f) => ({ ...f, salesTypes: [value] }));
+      setExplorerSeedSearch('');
+    } else if (type === 'eco') {
+      setFilters((f) => ({ ...f, ecos: [value] }));
       setExplorerSeedSearch('');
     } else {
       setExplorerSeedSearch(value);
@@ -469,7 +811,29 @@ function DashboardApp() {
   const activeNavMeta = ALL_NAV_ITEMS.find((i) => i.id === activeNav);
   const showGlobalFilter =
     hasData &&
-    !['data-management', 'settings'].includes(activeNav);
+    !['data-management', 'settings', 'segment-analysis', 'gstr2b-upload'].includes(activeNav);
+
+  // Full-screen First-Time Setup Wizard (Sign In / Guest -> Company Master -> Sales Master -> Upload Data)
+  if (authReady && !loadingData && wizardOpen && (!wizardDismissed || !settings.onboardingCompleted || wizardStartStep === 2)) {
+    return (
+      <OnboardingWizard
+        user={user}
+        signingIn={signingIn}
+        initialSettings={settings}
+        startStep={user && wizardStartStep === 1 ? 2 : wizardStartStep}
+        onSignIn={handleSignIn}
+        onComplete={handleCompleteOnboarding}
+        onClose={
+          hasData || settings.onboardingCompleted
+            ? () => {
+                setWizardOpen(false);
+                setWizardDismissed(true);
+              }
+            : undefined
+        }
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#FCF9F6] flex text-[#421F15]">
@@ -687,7 +1051,7 @@ function DashboardApp() {
           )}
 
           {/* Empty State Onboarding when no data uploaded yet */}
-          {!hasData && activeNav !== 'data-management' && activeNav !== 'settings' ? (
+          {!hasData && activeNav !== 'data-management' && activeNav !== 'settings' && activeNav !== 'segment-analysis' && activeNav !== 'gstr2b-upload' ? (
             <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_22px_rgba(42,24,16,0.08)] rounded-2xl p-8 lg:p-12 max-w-3xl mx-auto mt-6">
               <div className="max-w-xl">
                 <div className="mb-4 inline-flex items-center rounded-xl bg-[#FDF8EE] border border-[#E5D5C8] px-3 py-1.5 shadow-sm overflow-hidden">
@@ -777,6 +1141,7 @@ function DashboardApp() {
             />
           ) : activeNav === 'sales-analysis' ? (
             <SalesAnalysisView
+              metrics={currentMetrics}
               monthlySeries={monthlySeries}
               states={stateRows}
               hsns={hsnRows}
@@ -794,13 +1159,6 @@ function DashboardApp() {
               hsns={hsnRows}
               onDrillDown={handleDrillDown}
             />
-          ) : activeNav === 'net-sales' ? (
-            <NetSalesView
-              metrics={currentMetrics}
-              monthlySeries={monthlySeries}
-              states={stateRows}
-              hsns={hsnRows}
-            />
           ) : activeNav === 'state-analysis' ? (
             <StateAnalysisView
               states={stateRows}
@@ -808,15 +1166,53 @@ function DashboardApp() {
               returns={filteredReturns}
               onDrillDown={(t, v) => handleDrillDown(t, v)}
             />
-          ) : activeNav === 'hsn-analysis' ? (
-            <HsnAnalysisView
+          ) : activeNav === 'product-hsn-analysis' ? (
+            <ProductHsnAnalysisView
               hsns={hsnRows}
-              onDrillDown={(t, v) => handleDrillDown(t, v)}
-            />
-          ) : activeNav === 'product-analysis' ? (
-            <ProductAnalysisView
               products={productRows}
               onDrillDown={(t, v) => handleDrillDown(t, v)}
+            />
+          ) : activeNav === 'segment-analysis' ? (
+            <SegmentAnalysisView
+              b2bRecords={b2bRecords}
+              b2cSales={b2cSalesAll}
+              b2cReturns={b2cReturnsAll}
+              salesTypes={salesTypeRows}
+              ecos={ecoRows}
+              allSales={filteredSales}
+              allReturns={filteredReturns}
+              tcsConfig={tcsConfig}
+              onDrillDown={(t, v) => handleDrillDown(t, v)}
+              onGoToUpload={() => setActiveNav('data-management')}
+              onLoadDemo={handleLoadDemo}
+            />
+          ) : activeNav === 'gstr2b-upload' ? (
+            <Gstr2bUploadView
+              b2bRecords={b2bRecords}
+              defaultFy={settings.defaultFy || 'FY 2026-27'}
+              sellerStateCode={sellerStateCode || ''}
+              ledgerBalances={gstLedgerBalances}
+              onSaveLedgerBalances={handleSaveGstLedgerBalances}
+              onSaveAllB2bRecords={handleSaveB2b}
+              onOpenGstr3b={() => {
+                setGstReturnsInitialTab('gstr3b');
+                setActiveNav('gst-returns');
+              }}
+            />
+          ) : activeNav === 'gst-returns' ? (
+            <GstReturnsView
+              sales={filteredSales}
+              returns={filteredReturns}
+              b2bRecords={b2bRecords}
+              selectedMonthKeys={filters.months}
+              periodLabel={periodLabel}
+              sellerGstin={settings.gstin}
+              sellerStateCode={sellerStateCode || ''}
+              tcsConfig={tcsConfig}
+              ledgerBalances={gstLedgerBalances}
+              onSaveLedgerBalances={handleSaveGstLedgerBalances}
+              onOpenGstr2b={() => setActiveNav('gstr2b-upload')}
+              initialTab={gstReturnsInitialTab}
             />
           ) : activeNav === 'time-analysis' ? (
             <TimeAnalysisView
@@ -865,11 +1261,16 @@ function DashboardApp() {
               hsns={hsnRows}
               products={productRows}
               gstSlabs={gstSlabRows}
+              salesTypes={salesTypeRows}
+              ecos={ecoRows}
               anomalies={anomalies}
               healthScore={healthScore}
               concentration={concentration}
               observations={observations}
               aiInsights={null}
+              b2bRecords={b2bRecords}
+              selectedMonthKeys={filters.months}
+              ledgerBalances={gstLedgerBalances}
             />
           ) : activeNav === 'data-management' ? (
             <DataManagementView
@@ -879,8 +1280,16 @@ function DashboardApp() {
               onSaveMultipleMonths={handleSaveMultipleMonths}
               onToggleArchive={handleToggleArchive}
               onDeleteMonth={handleDeleteMonth}
+              onUpdateMonthEntries={handleUpdateMonthEntries}
+              onDeleteMonthSheet={handleDeleteMonthSheet}
               onLoadDemo={handleLoadDemo}
               onRemoveDemo={handleRemoveDemo}
+              b2bRecords={b2bRecords}
+              onSaveB2b={handleSaveB2b}
+              onUpdateB2bSheetEntries={handleUpdateB2bSheetEntries}
+              onDeleteB2bSheet={handleDeleteB2bSheet}
+              onClearB2b={handleClearB2b}
+              onOpenB2bAnalysis={() => setActiveNav('segment-analysis')}
             />
           ) : (
             <SettingsView
@@ -889,6 +1298,11 @@ function DashboardApp() {
               savedViews={savedViews}
               onDeleteView={handleDeleteView}
               allKpiMeta={kpis.map((k) => ({ id: k.id, label: k.shortLabel }))}
+              onOpenSetupWizard={() => {
+                setWizardDismissed(false);
+                setWizardStartStep(2);
+                setWizardOpen(true);
+              }}
             />
           )}
         </main>

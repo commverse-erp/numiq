@@ -12,15 +12,19 @@ import {
   Info,
   Layers,
   MinusCircle,
+  Pencil,
   Trash2,
   Upload,
 } from 'lucide-react';
 import type {
+  B2bRecord,
+  B2bTxnType,
   CanonicalField,
   ColumnMapping,
   DataQualitySummary,
   MonthDataset,
   RecordKind,
+  SalesRecord,
   TaxMode,
 } from '../types/sales';
 import {
@@ -32,7 +36,10 @@ import {
   readSpreadsheetFile,
   type ParsedWorkbook,
 } from '../lib/excelParser';
+import { downloadB2bTemplate } from '../lib/b2bParser';
 import { formatINR, getFinancialYear, getMonthLabel } from '../lib/format';
+import { B2bUploadCard } from './B2bUploadCard';
+import { B2bSheetEditorModal, B2cSheetEditorModal } from './SheetEntryEditorModal';
 
 interface DataManagementViewProps {
   months: MonthDataset[];
@@ -41,8 +48,16 @@ interface DataManagementViewProps {
   onSaveMultipleMonths: (datasets: MonthDataset[]) => Promise<void>;
   onToggleArchive: (monthKey: string, archived: boolean) => Promise<void>;
   onDeleteMonth: (monthKey: string) => Promise<void>;
+  onUpdateMonthEntries: (monthKey: string, kind: RecordKind, updated: SalesRecord[]) => Promise<void>;
+  onDeleteMonthSheet: (monthKey: string, kind: RecordKind) => Promise<void>;
   onLoadDemo: () => Promise<void>;
   onRemoveDemo: () => Promise<void>;
+  b2bRecords: B2bRecord[];
+  onSaveB2b: (records: B2bRecord[], meta: { fileName: string; isDemo: boolean }) => Promise<void>;
+  onUpdateB2bSheetEntries: (monthKey: string, txnFilter: B2bTxnType | 'ALL', updated: B2bRecord[]) => Promise<void>;
+  onDeleteB2bSheet: (monthKey: string, txnFilter: B2bTxnType | 'ALL') => Promise<void>;
+  onClearB2b: () => Promise<void>;
+  onOpenB2bAnalysis: () => void;
 }
 
 interface UploadSlotState {
@@ -66,6 +81,8 @@ const emptySlot = (taxMode: TaxMode): UploadSlotState => ({
 });
 
 const TEMPLATE_CORE_FIELDS = new Set<CanonicalField>([
+  'salesType',
+  'eco',
   'subOrderNum',
   'orderDate',
   'cancelReturnDate',
@@ -88,9 +105,18 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
   onSaveMultipleMonths,
   onToggleArchive,
   onDeleteMonth,
+  onUpdateMonthEntries,
+  onDeleteMonthSheet,
   onLoadDemo,
   onRemoveDemo,
+  b2bRecords,
+  onSaveB2b,
+  onUpdateB2bSheetEntries,
+  onDeleteB2bSheet,
+  onClearB2b,
+  onOpenB2bAnalysis,
 }) => {
+  const [registerTab, setRegisterTab] = useState<'b2c' | 'b2b'>('b2c');
   const [fallbackMonth, setFallbackMonth] = useState('2025-09');
   const [importMode, setImportMode] = useState<'replace' | 'merge'>('replace');
   const [salesSlot, setSalesSlot] = useState<UploadSlotState>(() => emptySlot(defaultTaxMode));
@@ -101,9 +127,50 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
   const [confirmOverwriteKeys, setConfirmOverwriteKeys] = useState<string[]>([]);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [confirmDeleteB2bKey, setConfirmDeleteB2bKey] = useState<string | null>(null);
   const [inspectQualityKey, setInspectQualityKey] = useState<string | null>(null);
+  const [editingB2cSheet, setEditingB2cSheet] = useState<{ monthKey: string; kind: RecordKind } | null>(null);
+  const [editingB2bSheet, setEditingB2bSheet] = useState<{ monthKey: string; txnFilter: B2bTxnType | 'ALL' } | null>(null);
 
-  const hasDemo = months.some((m) => m.isDemo);
+  const b2bMonthGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        monthKey: string;
+        financialYear: string;
+        isDemo: boolean;
+        sales: B2bRecord[];
+        purchase: B2bRecord[];
+        creditNote: B2bRecord[];
+        debitNote: B2bRecord[];
+        all: B2bRecord[];
+      }
+    >();
+    for (const r of b2bRecords) {
+      let g = map.get(r.monthKey);
+      if (!g) {
+        g = {
+          monthKey: r.monthKey,
+          financialYear: r.financialYear,
+          isDemo: Boolean(r.isDemo),
+          sales: [],
+          purchase: [],
+          creditNote: [],
+          debitNote: [],
+          all: [],
+        };
+        map.set(r.monthKey, g);
+      }
+      g.all.push(r);
+      if (r.txnType === 'Sales') g.sales.push(r);
+      else if (r.txnType === 'Purchase') g.purchase.push(r);
+      else if (r.txnType === 'Credit Note') g.creditNote.push(r);
+      else g.debitNote.push(r);
+    }
+    return Array.from(map.values()).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+  }, [b2bRecords]);
+
+  const hasDemo = months.some((m) => m.isDemo) || b2bRecords.some((r) => r.isDemo);
   const sellerStateCode = sellerGstin.length >= 2 && /^\d{2}/.test(sellerGstin) ? sellerGstin.slice(0, 2) : undefined;
 
   const existingMonthMap = useMemo(
@@ -306,7 +373,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
             className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-800 rounded-md whitespace-nowrap transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
-            Sales Template (12 cols)
+            ECO Sales Template (14 cols)
           </button>
           <button
             type="button"
@@ -314,7 +381,15 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
             className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium bg-white border border-rose-200 hover:bg-rose-50 text-rose-800 rounded-md whitespace-nowrap transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
-            Returns Template (13 cols)
+            ECO Returns Template (15 cols)
+          </button>
+          <button
+            type="button"
+            onClick={downloadB2bTemplate}
+            className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium bg-white border border-[#C48A3A]/50 hover:bg-[#FDF8EE] text-[#421F15] rounded-md whitespace-nowrap transition-colors"
+          >
+            <Download className="w-3.5 h-3.5 text-[#8A5B1F]" />
+            B2B Template (18 cols)
           </button>
         </div>
       </div>
@@ -356,8 +431,8 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
             </div>
             <div className="text-xs text-slate-600">
               {hasDemo
-                ? 'Includes exact template columns, signed negative adjustments in both registers, and cross-month date examples.'
-                : 'Load 6 realistic Indian GST months with exact Sales (12-col) and Returns (13-col) schemas, negative adjustments, and clamped dates.'}
+                ? 'Includes ECO Sales (14-col), ECO Returns (15-col), and B2B Transactions (18-col) sample records.'
+                : 'Load 6 realistic Indian GST months with ECO Sales (14-col), ECO Returns (15-col), and B2B Transactions (18-col) schemas.'}
             </div>
           </div>
         </div>
@@ -380,7 +455,34 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
         )}
       </div>
 
-      {/* Upload Config */}
+      {/* Bifurcated Register Switcher */}
+      <div className="bg-white border border-[#E5D5C8] rounded-xl p-1.5 inline-flex flex-wrap items-center gap-1 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setRegisterTab('b2c')}
+          className={`px-4 py-2 text-xs rounded-lg transition-colors whitespace-nowrap ${
+            registerTab === 'b2c'
+              ? 'bg-[#421F15] text-white font-semibold shadow-sm'
+              : 'text-[#59443B] hover:bg-[#FAF5F0]'
+          }`}
+        >
+          B2C / ECO Register ({months.length} months)
+        </button>
+        <button
+          type="button"
+          onClick={() => setRegisterTab('b2b')}
+          className={`px-4 py-2 text-xs rounded-lg transition-colors whitespace-nowrap ${
+            registerTab === 'b2b'
+              ? 'bg-[#1B4332] text-white font-semibold shadow-sm'
+              : 'text-[#59443B] hover:bg-[#FAF5F0]'
+          }`}
+        >
+          B2B Register ({b2bMonthGroups.length} months · {b2bRecords.length} lines)
+        </button>
+      </div>
+
+      {/* Upload Config (B2C / ECO Register) */}
+      {registerTab === 'b2c' && (
       <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5 space-y-5">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
@@ -523,8 +625,8 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
                     {slot.workbook
                       ? `${slot.workbook.sheetNames.length} sheet(s) · ${slot.workbook.sheets[slot.sheetName]?.rows.length || 0} rows in "${slot.sheetName}"`
                       : isSales
-                      ? 'Auto-maps sub_order_num, order_date, tax_amount, financial_year, month_number...'
-                      : 'Auto-maps cancel_return_date, order_date, tax_amount, financial_year, month_number...'}
+                      ? 'Auto-maps sales_type, eco_name, sub_order_num, order_date, tax_amount...'
+                      : 'Auto-maps sales_type, eco_name, cancel_return_date, order_date, tax_amount...'}
                   </span>
                   <input
                     type="file"
@@ -806,12 +908,134 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
           </div>
         )}
       </div>
+      )}
 
-      {/* Uploaded Months Registry */}
+      {/* B2B Register Tab */}
+      {registerTab === 'b2b' && (
+        <div className="space-y-6">
+          <B2bUploadCard
+            existingRecords={b2bRecords}
+            onSaveB2b={onSaveB2b}
+            onClearB2b={onClearB2b}
+            onOpenAnalysis={onOpenB2bAnalysis}
+          />
+
+          {/* B2B Month-by-Month Sheet Manager */}
+          <div className="bg-white border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E5D5C8] bg-[#FAF5F0] flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[#421F15]">
+                B2B Uploaded Sheets by Month ({b2bMonthGroups.length})
+              </h2>
+              <span className="text-xs text-[#6E5A51]">
+                Click any sheet badge to edit/add/delete individual entries or delete that sheet
+              </span>
+            </div>
+            {b2bMonthGroups.length === 0 ? (
+              <div className="p-8 text-center text-sm text-[#6E5A51]">
+                No B2B sheets uploaded yet. Upload your 18-column B2B Excel file above or load Demo Data.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#FAF5F0] border-b border-[#E5D5C8] text-[#59443B]">
+                    <tr>
+                      <th className="py-2.5 px-4 font-semibold">Month</th>
+                      <th className="py-2.5 px-3 font-semibold">FY</th>
+                      <th className="py-2.5 px-3 font-semibold">Sales Sheet</th>
+                      <th className="py-2.5 px-3 font-semibold">Purchase Sheet</th>
+                      <th className="py-2.5 px-3 font-semibold">Credit Note</th>
+                      <th className="py-2.5 px-3 font-semibold">Debit Note</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Full Month</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F0E6DC]">
+                    {b2bMonthGroups.map((g) => (
+                      <tr key={g.monthKey} className="hover:bg-[#FCF9F6]">
+                        <td className="py-2.5 px-4 font-semibold text-[#421F15] whitespace-nowrap">
+                          {getMonthLabel(g.monthKey)}
+                          {g.isDemo && <span className="text-[10.5px] text-[#8A5B1F] ml-1.5 font-normal">· DEMO</span>}
+                        </td>
+                        <td className="py-2.5 px-3 text-[#6E5A51] whitespace-nowrap">{g.financialYear}</td>
+                        {(
+                          [
+                            ['Sales', g.sales],
+                            ['Purchase', g.purchase],
+                            ['Credit Note', g.creditNote],
+                            ['Debit Note', g.debitNote],
+                          ] as [B2bTxnType, B2bRecord[]][]
+                        ).map(([txn, arr]) => (
+                          <td key={txn} className="py-2.5 px-3 whitespace-nowrap">
+                            {arr.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => setEditingB2bSheet({ monthKey: g.monthKey, txnFilter: txn })}
+                                className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium bg-[#F5ECE5] hover:bg-[#1B4332] hover:text-white text-[#421F15] rounded border border-[#E5D5C8] transition-colors"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                {arr.length} line(s)
+                              </button>
+                            ) : (
+                              <span className="text-[#9C867B]">—</span>
+                            )}
+                          </td>
+                        ))}
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingB2bSheet({ monthKey: g.monthKey, txnFilter: 'ALL' })}
+                              className="text-xs font-medium text-[#1B4332] hover:underline"
+                            >
+                              Edit All ({g.all.length})
+                            </button>
+                            {confirmDeleteB2bKey === g.monthKey ? (
+                              <span className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await onDeleteB2bSheet(g.monthKey, 'ALL');
+                                    setConfirmDeleteB2bKey(null);
+                                  }}
+                                  className="text-[#8E3B2E] font-semibold hover:underline"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteB2bKey(null)}
+                                  className="text-[#6E5A51] hover:underline"
+                                >
+                                  No
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteB2bKey(g.monthKey)}
+                                className="text-[#9C867B] hover:text-[#8E3B2E]"
+                                title="Delete all B2B rows for this month"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* B2C / ECO Uploaded Months Registry */}
+      {registerTab === 'b2c' && (
       <div className="bg-white border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900">Historical Monthly Datasets ({months.length})</h2>
-          <span className="text-xs text-slate-500">Click Quality to inspect reconciliation &amp; clamping audit</span>
+        <div className="px-5 py-3.5 border-b border-[#E5D5C8] bg-[#FAF5F0] flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[#421F15]">B2C / ECO Uploaded Sheets by Month ({months.length})</h2>
+          <span className="text-xs text-[#6E5A51]">Edit or delete Sales &amp; Sales Returns sheets separately for any month</span>
         </div>
         {months.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
@@ -823,14 +1047,12 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="py-2.5 px-4 font-medium">Month</th>
-                  <th className="py-2.5 px-4 font-medium">Financial Year</th>
-                  <th className="py-2.5 px-4 font-medium">Sales Source</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Sales Rows</th>
-                  <th className="py-2.5 px-4 font-medium">Returns Source</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Return Rows</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Neg. Adj</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Clamped</th>
-                  <th className="py-2.5 px-4 font-medium">Status</th>
+                  <th className="py-2.5 px-3 font-medium">FY</th>
+                  <th className="py-2.5 px-3 font-medium">Sales Sheet</th>
+                  <th className="py-2.5 px-3 font-medium">Sales Returns Sheet</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Neg. Adj</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Clamped</th>
+                  <th className="py-2.5 px-3 font-medium">Status</th>
                   <th className="py-2.5 px-4 font-medium text-right">Actions</th>
                 </tr>
               </thead>
@@ -848,14 +1070,40 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
                         {m.label}
                         {m.isDemo && <span className="text-[11px] text-amber-700 ml-1.5 font-normal">· DEMO</span>}
                       </td>
-                      <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">{m.financialYear}</td>
-                      <td className="py-2.5 px-4 text-slate-600 max-w-[150px] truncate">{m.salesFileName || '—'}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{m.salesRowCount}</td>
-                      <td className="py-2.5 px-4 text-slate-600 max-w-[150px] truncate">{m.returnsFileName || '—'}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{m.returnsRowCount}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-violet-700">{negCount}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-amber-700">{clampCount}</td>
-                      <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{m.financialYear}</td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        {m.sales.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setEditingB2cSheet({ monthKey: m.monthKey, kind: 'sales' })}
+                            className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium bg-[#EEF6F0] hover:bg-[#1B4332] hover:text-white text-[#1B4332] rounded border border-[#B7D9C2] transition-colors"
+                            title={m.salesFileName || 'Edit Sales entries'}
+                          >
+                            <Pencil className="w-3 h-3" />
+                            {m.sales.length} rows
+                          </button>
+                        ) : (
+                          <span className="text-[#9C867B]">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        {m.returns.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setEditingB2cSheet({ monthKey: m.monthKey, kind: 'returns' })}
+                            className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium bg-[#FBF1EE] hover:bg-[#8E3B2E] hover:text-white text-[#8E3B2E] rounded border border-[#EBBDB2] transition-colors"
+                            title={m.returnsFileName || 'Edit Returns entries'}
+                          >
+                            <Pencil className="w-3 h-3" />
+                            {m.returns.length} rows
+                          </button>
+                        ) : (
+                          <span className="text-[#9C867B]">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-violet-700">{negCount}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-700">{clampCount}</td>
+                      <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
                         {m.archived ? 'Archived' : 'Active'}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -900,7 +1148,7 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
                               type="button"
                               onClick={() => setConfirmDeleteKey(m.monthKey)}
                               className="text-slate-400 hover:text-rose-700"
-                              title="Delete month"
+                              title="Delete full month"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -915,9 +1163,10 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Data Quality & Signed Consolidation Report Panel */}
-      {inspectedMonth && (
+      {registerTab === 'b2c' && inspectedMonth && (
         <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900">Quality &amp; Signed Consolidation Audit — {inspectedMonth.label}</h3>
@@ -960,6 +1209,42 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* B2C / ECO Sheet Entry Editor Modal */}
+      {editingB2cSheet && (() => {
+        const m = months.find((x) => x.monthKey === editingB2cSheet.monthKey);
+        if (!m) return null;
+        const recs = editingB2cSheet.kind === 'sales' ? m.sales : m.returns;
+        return (
+          <B2cSheetEditorModal
+            monthKey={editingB2cSheet.monthKey}
+            kind={editingB2cSheet.kind}
+            records={recs}
+            onSaveEntries={onUpdateMonthEntries}
+            onDeleteFullSheet={onDeleteMonthSheet}
+            onClose={() => setEditingB2cSheet(null)}
+          />
+        );
+      })()}
+
+      {/* B2B Sheet Entry Editor Modal */}
+      {editingB2bSheet && (() => {
+        const recs = b2bRecords.filter(
+          (r) =>
+            r.monthKey === editingB2bSheet.monthKey &&
+            (editingB2bSheet.txnFilter === 'ALL' || r.txnType === editingB2bSheet.txnFilter)
+        );
+        return (
+          <B2bSheetEditorModal
+            monthKey={editingB2bSheet.monthKey}
+            txnFilter={editingB2bSheet.txnFilter}
+            records={recs}
+            onSaveEntries={onUpdateB2bSheetEntries}
+            onDeleteFullSheet={onDeleteB2bSheet}
+            onClose={() => setEditingB2bSheet(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

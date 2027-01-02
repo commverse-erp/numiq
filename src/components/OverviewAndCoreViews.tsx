@@ -440,9 +440,10 @@ export const OverviewView: React.FC<OverviewProps> = ({
 };
 
 // ========================================================
-// SALES PERFORMANCE ANALYSIS
+// SALES & NET REVENUE (MERGED WITH SIGNED GST RECONCILIATION)
 // ========================================================
 export const SalesAnalysisView: React.FC<{
+  metrics: PeriodMetrics;
   monthlySeries: TimeSeriesPoint[];
   states: ContributorRow[];
   hsns: ContributorRow[];
@@ -450,8 +451,8 @@ export const SalesAnalysisView: React.FC<{
   customers: ContributorRow[];
   gstSlabs: ContributorRow[];
   onDrillDown: (type: 'state' | 'product' | 'hsn' | 'invoice', value: string) => void;
-}> = ({ monthlySeries, states, hsns, products, customers, gstSlabs, onDrillDown }) => {
-  const [dim, setDim] = useState<'state' | 'hsn' | 'product' | 'gstRate' | 'customer'>('hsn');
+}> = ({ metrics, monthlySeries, states, hsns, products, customers, gstSlabs, onDrillDown }) => {
+  const [dim, setDim] = useState<'customer' | 'gstRate' | 'hsn' | 'state' | 'product'>('customer');
   const [showGroup, setShowGroup] = useState<'top' | 'bottom'>('top');
   const [overlayA, setOverlayA] = useState(monthlySeries[0]?.key || '');
   const [overlayB, setOverlayB] = useState(monthlySeries[monthlySeries.length - 1]?.key || '');
@@ -480,8 +481,82 @@ export const SalesAnalysisView: React.FC<{
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="font-display text-xl font-semibold text-slate-900">Sales Performance &amp; Contribution Analysis</h2>
-        <p className="text-xs text-slate-500 mt-0.5">Rolling averages, interactive period overlay, and signed top/bottom contributors.</p>
+        <h2 className="font-display text-xl font-semibold text-slate-900">Sales &amp; Net Revenue Analysis</h2>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Complete Gross-to-Net reconciliation bridge, signed GST breakdown, rolling averages, and top/bottom contributors.
+        </p>
+      </div>
+
+      {/* Signed Consolidation Waterfall (unique to Sales & Net Revenue tab) */}
+      <RevenueWaterfallInfographic metrics={metrics} />
+
+      {/* Reconciliation Table */}
+      <div className="bg-white border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl overflow-hidden">
+        <div className="px-5 py-3 bg-[#421F15] text-[#FAF5F0] font-display text-sm font-bold">
+          Signed Sales, Returns &amp; Net GST Reconciliation
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-[#FAF5F0] border-b border-[#E5D5C8] text-[#59443B]">
+              <tr>
+                <th className="py-2.5 px-4 font-semibold">Accounting Component</th>
+                <th className="py-2.5 px-4 font-semibold text-right">Consolidated Sales</th>
+                <th className="py-2.5 px-4 font-semibold text-right">Less: Returns</th>
+                <th className="py-2.5 px-4 font-semibold text-right">Net Realization</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F0E6DC]">
+              <tr className="bg-[#FBF6F1]">
+                <td className="py-2 px-4 text-[#421F15] font-medium">Signed Register Breakdown (Invoice Basis)</td>
+                <td className="py-2 px-4 text-right font-mono text-[11px] text-[#59443B] tabular-nums">
+                  (+) {formatINR(metrics.salesPositiveValue, true)} · (-) {formatINR(metrics.salesNegativeValue, true)}
+                </td>
+                <td className="py-2 px-4 text-right font-mono text-[11px] text-[#59443B] tabular-nums">
+                  (+) {formatINR(metrics.returnsPositiveValue, true)} · (-) {formatINR(metrics.returnsNegativeValue, true)}
+                </td>
+                <td className="py-2 px-4 text-right font-mono text-[11px] text-[#1B4332] font-semibold tabular-nums">
+                  {metrics.salesNegativeCount + metrics.returnsNegativeCount} adj lines consolidated
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2.5 px-4 font-semibold text-slate-900">Taxable Value (Excl. GST)</td>
+                <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossTaxable)}</td>
+                <td className="py-2.5 px-4 text-right font-mono text-[#8E3B2E] tabular-nums">-{formatINR(metrics.returnTaxable)}</td>
+                <td className="py-2.5 px-4 text-right font-mono font-bold text-[#1B4332] tabular-nums">{formatINR(metrics.netTaxable)}</td>
+              </tr>
+              <tr>
+                <td className="py-2 px-4 text-slate-700 pl-8">CGST (Intra-State)</td>
+                <td className="py-2 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossCgst)}</td>
+                <td className="py-2 px-4 text-right font-mono text-[#8E3B2E] tabular-nums">-{formatINR(metrics.returnCgst)}</td>
+                <td className="py-2 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossCgst - metrics.returnCgst)}</td>
+              </tr>
+              <tr>
+                <td className="py-2 px-4 text-slate-700 pl-8">SGST / UTGST (Intra-State)</td>
+                <td className="py-2 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossSgst)}</td>
+                <td className="py-2 px-4 text-right font-mono text-[#8E3B2E] tabular-nums">-{formatINR(metrics.returnSgst)}</td>
+                <td className="py-2 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossSgst - metrics.returnSgst)}</td>
+              </tr>
+              <tr>
+                <td className="py-2 px-4 text-slate-700 pl-8">IGST / Combined Tax Amount</td>
+                <td className="py-2 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossIgst)}</td>
+                <td className="py-2 px-4 text-right font-mono text-[#8E3B2E] tabular-nums">-{formatINR(metrics.returnIgst)}</td>
+                <td className="py-2 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossIgst - metrics.returnIgst)}</td>
+              </tr>
+              <tr className="bg-[#EEF6F0] font-bold">
+                <td className="py-2.5 px-4 text-[#1B4332]">Total Invoice Value (Incl. GST)</td>
+                <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossInvoice)}</td>
+                <td className="py-2.5 px-4 text-right font-mono text-[#8E3B2E] tabular-nums">-{formatINR(metrics.returnInvoice)}</td>
+                <td className="py-2.5 px-4 text-right font-mono text-[#1B4332] tabular-nums">{formatINR(metrics.netInvoice)}</td>
+              </tr>
+              <tr>
+                <td className="py-2 px-4 text-slate-700">Units Quantity</td>
+                <td className="py-2 px-4 text-right font-mono tabular-nums">{formatNumber(metrics.grossQty)}</td>
+                <td className="py-2 px-4 text-right font-mono text-[#8E3B2E] tabular-nums">-{formatNumber(metrics.returnQty)}</td>
+                <td className="py-2 px-4 text-right font-mono font-semibold tabular-nums">{formatNumber(metrics.netQty)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Trend with Rolling Averages */}
@@ -677,20 +752,19 @@ export const ReturnsAnalysisView: React.FC<{
       {/* Charts Row */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
         <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-3">Gross Sales vs Returns &amp; Return % Trend</h3>
+          <h3 className="text-sm font-semibold text-slate-900 mb-1">Return Rate (%) Momentum Trend</h3>
+          <p className="text-[11px] text-[#6E5A51] mb-3">Monthly return percentage vs 12% watch threshold</p>
           <div className="h-[270px]">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={monthlySeries}>
+              <LineChart data={monthlySeries}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
-                <YAxis yAxisId="left" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} width={68} />
-                <YAxis yAxisId="right" orientation="right" tickFormatter={(v) => `${v}%`} tick={{ fontSize: 11, fill: '#8E3B2E' }} width={42} />
-                <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} />
+                <YAxis tickFormatter={(v) => `${v}%`} tick={{ fontSize: 11, fill: '#8E3B2E' }} width={46} />
+                <Tooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => `${Number(v).toFixed(2)}%`} />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar yAxisId="left" dataKey="grossInvoice" name="Gross Sales" fill="#F0CEBE" radius={[4, 4, 0, 0]} />
-                <Bar yAxisId="left" dataKey="returnInvoice" name="Sales Returns" fill={VIZ_COLORS.rose} radius={[4, 4, 0, 0]} />
-                <Line yAxisId="right" type="monotone" dataKey="returnPct" name="Return %" stroke={VIZ_COLORS.amber} strokeWidth={2.4} dot={{ r: 3.5 }} />
-              </ComposedChart>
+                <ReferenceLine y={12} stroke="#8E3B2E" strokeDasharray="4 4" label={{ value: '12% Watch', position: 'insideTopRight', fill: '#8E3B2E', fontSize: 10 }} />
+                <Line type="monotone" dataKey="returnPct" name="Return Rate %" stroke="#B5533E" strokeWidth={2.8} dot={{ r: 4, fill: '#8E3B2E' }} />
+              </LineChart>
             </ResponsiveContainer>
           </div>
         </div>
@@ -817,151 +891,4 @@ export const ReturnsAnalysisView: React.FC<{
   );
 };
 
-// ========================================================
-// NET SALES & GST RECONCILIATION
-// ========================================================
-export const NetSalesView: React.FC<{
-  metrics: PeriodMetrics;
-  monthlySeries: TimeSeriesPoint[];
-  states: ContributorRow[];
-  hsns: ContributorRow[];
-}> = ({ metrics, monthlySeries, states, hsns }) => {
-  return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-xl font-semibold text-slate-900">Net Sales &amp; Signed GST Reconciliation</h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Net Sales = Consolidated Sales (Positive + Negative Adj) − Consolidated Returns (Positive + Negative Rev).
-        </p>
-      </div>
 
-      {/* Signed Consolidation Waterfall */}
-      <RevenueWaterfallInfographic metrics={metrics} />
-
-      {/* Reconciliation Table */}
-      <div className="bg-white border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl overflow-hidden">
-        <table className="w-full text-xs text-left">
-          <thead className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white">
-            <tr>
-              <th className="py-3 px-4 font-medium">Accounting Component</th>
-              <th className="py-3 px-4 font-medium text-right">Consolidated Sales</th>
-              <th className="py-3 px-4 font-medium text-right">Less: Consolidated Returns</th>
-              <th className="py-3 px-4 font-medium text-right">Net Realization</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            <tr className="bg-indigo-50/40">
-              <td className="py-2.5 px-4 text-indigo-900 font-medium">Signed Register Breakdown (Invoice Basis)</td>
-              <td className="py-2.5 px-4 text-right font-mono text-[11px] text-slate-600 tabular-nums">
-                (+) {formatINR(metrics.salesPositiveValue, true)} · (-) {formatINR(metrics.salesNegativeValue, true)}
-              </td>
-              <td className="py-2.5 px-4 text-right font-mono text-[11px] text-slate-600 tabular-nums">
-                (+) {formatINR(metrics.returnsPositiveValue, true)} · (-) {formatINR(metrics.returnsNegativeValue, true)}
-              </td>
-              <td className="py-2.5 px-4 text-right font-mono text-[11px] text-teal-800 font-medium tabular-nums">
-                {metrics.salesNegativeCount + metrics.returnsNegativeCount} adj lines consolidated
-              </td>
-            </tr>
-            <tr>
-              <td className="py-3 px-4 font-medium text-slate-900">Taxable Value (Excl. GST)</td>
-              <td className="py-3 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossTaxable)}</td>
-              <td className="py-3 px-4 text-right font-mono text-rose-700 tabular-nums">-{formatINR(metrics.returnTaxable)}</td>
-              <td className="py-3 px-4 text-right font-mono font-semibold text-teal-700 tabular-nums">{formatINR(metrics.netTaxable)}</td>
-            </tr>
-            <tr>
-              <td className="py-2.5 px-4 text-slate-700 pl-8">CGST (Intra-State)</td>
-              <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossCgst)}</td>
-              <td className="py-2.5 px-4 text-right font-mono text-rose-700 tabular-nums">-{formatINR(metrics.returnCgst)}</td>
-              <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossCgst - metrics.returnCgst)}</td>
-            </tr>
-            <tr>
-              <td className="py-2.5 px-4 text-slate-700 pl-8">SGST / UTGST (Intra-State)</td>
-              <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossSgst)}</td>
-              <td className="py-2.5 px-4 text-right font-mono text-rose-700 tabular-nums">-{formatINR(metrics.returnSgst)}</td>
-              <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossSgst - metrics.returnSgst)}</td>
-            </tr>
-            <tr>
-              <td className="py-2.5 px-4 text-slate-700 pl-8">IGST / Combined Tax Amount</td>
-              <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossIgst)}</td>
-              <td className="py-2.5 px-4 text-right font-mono text-rose-700 tabular-nums">-{formatINR(metrics.returnIgst)}</td>
-              <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossIgst - metrics.returnIgst)}</td>
-            </tr>
-            <tr className="bg-slate-50">
-              <td className="py-2.5 px-4 font-medium text-slate-900">Total GST Tax</td>
-              <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossGst)}</td>
-              <td className="py-2.5 px-4 text-right font-mono text-rose-700 tabular-nums">-{formatINR(metrics.returnGst)}</td>
-              <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">{formatINR(metrics.netGst)}</td>
-            </tr>
-            <tr className="bg-teal-50/70 font-semibold">
-              <td className="py-3 px-4 text-slate-900">Total Invoice Value (Incl. GST)</td>
-              <td className="py-3 px-4 text-right font-mono tabular-nums">{formatINR(metrics.grossInvoice)}</td>
-              <td className="py-3 px-4 text-right font-mono text-rose-700 tabular-nums">-{formatINR(metrics.returnInvoice)}</td>
-              <td className="py-3 px-4 text-right font-mono text-indigo-900 tabular-nums">{formatINR(metrics.netInvoice)}</td>
-            </tr>
-            <tr>
-              <td className="py-2.5 px-4 text-slate-700">Units Quantity</td>
-              <td className="py-2.5 px-4 text-right font-mono tabular-nums">{formatNumber(metrics.grossQty)}</td>
-              <td className="py-2.5 px-4 text-right font-mono text-rose-700 tabular-nums">-{formatNumber(metrics.returnQty)}</td>
-              <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">{formatNumber(metrics.netQty)}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {/* Monthly Net Trend */}
-      <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5">
-        <h3 className="text-sm font-semibold text-slate-900 mb-3">Gross vs Net Invoice Value &amp; Net Taxable Trend</h3>
-        <div className="h-[280px]">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={monthlySeries}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
-              <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} width={72} />
-              <Tooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
-              <Legend wrapperStyle={{ fontSize: '12px' }} />
-              <Area type="monotone" dataKey="grossInvoice" name="Gross Invoice" stroke={VIZ_COLORS.violet} fill={VIZ_COLORS.violet} fillOpacity={0.08} strokeWidth={2} />
-              <Area type="monotone" dataKey="netInvoice" name="Net Invoice" stroke={VIZ_COLORS.royal} fill={VIZ_COLORS.royal} fillOpacity={0.14} strokeWidth={2.3} />
-              <Area type="monotone" dataKey="netTaxable" name="Net Taxable" stroke={VIZ_COLORS.teal} fill={VIZ_COLORS.teal} fillOpacity={0.12} strokeWidth={2.1} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      {/* Net Contribution Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-3">Net Revenue by Top States</h3>
-          <div className="h-[250px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={states.slice(0, 8)} layout="vertical" margin={{ left: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" horizontal={false} />
-                <XAxis type="number" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} />
-                <YAxis type="category" dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} width={95} />
-                <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
-                <Bar dataKey="netInvoice" name="Net Sales" radius={[0, 4, 4, 0]}>
-                  {states.slice(0, 8).map((s, idx) => <Cell key={s.key} fill={PALETTE_SERIES[idx % PALETTE_SERIES.length]} />)}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-        <div className="bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-3">Net Revenue by Top HSN Codes</h3>
-          <div className="h-[250px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={hsns.slice(0, 8)} layout="vertical" margin={{ left: 10 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" horizontal={false} />
-                <XAxis type="number" tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#59443B' }} />
-                <YAxis type="category" dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} width={64} />
-                <Tooltip cursor={chartBarCursor} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} formatter={(v) => formatINR(Number(v))} />
-                <Bar dataKey="netInvoice" name="Net Sales" radius={[0, 4, 4, 0]}>
-                  {hsns.slice(0, 8).map((h, idx) => <Cell key={h.key} fill={PALETTE_SERIES[(idx + 1) % PALETTE_SERIES.length]} />)}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};

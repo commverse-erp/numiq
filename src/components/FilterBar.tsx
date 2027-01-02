@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BookmarkPlus, Filter, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
-import type { FilterState, MonthDataset, SavedView } from '../types/sales';
+import type { FilterState, MonthDataset, RegisterScope, SavedView } from '../types/sales';
 import { DEFAULT_FILTERS } from '../lib/calculationEngine';
 
 interface FilterBarProps {
@@ -12,6 +12,8 @@ interface FilterBarProps {
     states: string[];
     hsnCodes: string[];
     products: string[];
+    salesTypes: string[];
+    ecos: string[];
     gstRates: number[];
   };
   savedViews: SavedView[];
@@ -41,6 +43,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     (filters.states.length > 0 ? 1 : 0) +
     (filters.hsnCodes.length > 0 ? 1 : 0) +
     (filters.products.length > 0 ? 1 : 0) +
+    ((filters.salesTypes?.length ?? 0) > 0 ? 1 : 0) +
+    ((filters.ecos?.length ?? 0) > 0 ? 1 : 0) +
+    (filters.registerScope && filters.registerScope !== 'all' ? 1 : 0) +
     (filters.gstRates.length > 0 ? 1 : 0) +
     (filters.invoiceSearch.trim() ? 1 : 0);
 
@@ -59,6 +64,37 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           {activeFilterCount > 0 && (
             <span className="font-mono text-[#1B4332] ml-0.5">({activeFilterCount})</span>
           )}
+        </div>
+
+        {/* Register Scope Segmented Toggle (B2B + B2C / B2B / B2C ECO) */}
+        <div
+          role="group"
+          aria-label="Register scope"
+          className="inline-flex items-center p-0.5 bg-white border border-[#E5D5C8] rounded-md shrink-0"
+        >
+          {(
+            [
+              ['all', 'All'],
+              ['b2b', 'B2B'],
+              ['b2c', 'B2C / ECO'],
+            ] as [RegisterScope, string][]
+          ).map(([val, label]) => {
+            const active = (filters.registerScope || 'all') === val;
+            return (
+              <button
+                key={val}
+                type="button"
+                onClick={() => onChange({ ...filters, registerScope: val })}
+                className={`px-2.5 h-7 text-[11px] rounded transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#1B4332] text-white font-semibold shadow-sm'
+                    : 'text-[#59443B] hover:bg-[#FAF5F0]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Financial Year */}
@@ -115,6 +151,36 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <option value="">All HSN Codes</option>
           {options.hsnCodes.map((h) => (
             <option key={h} value={h}>{h === 'MISSING' ? 'Missing HSN' : `HSN ${h}`}</option>
+          ))}
+        </select>
+
+        {/* Sales Type filter */}
+        <select
+          aria-label="Sales Type filter"
+          value={filters.salesTypes?.[0] || ''}
+          onChange={(e) =>
+            onChange({ ...filters, salesTypes: e.target.value ? [e.target.value] : [] })
+          }
+          className="h-8 px-2.5 text-xs bg-white border border-[#E5D5C8] rounded-md text-[#241814] focus:outline-none focus:ring-1 focus:ring-[#1B4332] max-w-[155px]"
+        >
+          <option value="">All Sales Types</option>
+          {options.salesTypes.map((st) => (
+            <option key={st} value={st}>{st}</option>
+          ))}
+        </select>
+
+        {/* ECO / Platform filter */}
+        <select
+          aria-label="ECO filter"
+          value={filters.ecos?.[0] || ''}
+          onChange={(e) =>
+            onChange({ ...filters, ecos: e.target.value ? [e.target.value] : [] })
+          }
+          className="h-8 px-2.5 text-xs bg-white border border-[#E5D5C8] rounded-md text-[#241814] focus:outline-none focus:ring-1 focus:ring-[#1B4332] max-w-[140px]"
+        >
+          <option value="">All ECOs</option>
+          {options.ecos.map((ec) => (
+            <option key={ec} value={ec}>{ec}</option>
           ))}
         </select>
 

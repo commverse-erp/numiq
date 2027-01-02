@@ -5,10 +5,11 @@ export type NavSection =
   | 'overview'
   | 'sales-analysis'
   | 'returns-analysis'
-  | 'net-sales'
   | 'state-analysis'
-  | 'hsn-analysis'
-  | 'product-analysis'
+  | 'product-hsn-analysis'
+  | 'segment-analysis'
+  | 'gstr2b-upload'
+  | 'gst-returns'
   | 'time-analysis'
   | 'month-comparison'
   | 'anomaly-detection'
@@ -38,7 +39,10 @@ export type CanonicalField =
   | 'state'
   | 'customerName'
   | 'gstin'
-  | 'originalInvoiceRef';
+  | 'originalInvoiceRef'
+  | 'salesType'
+  | 'eco'
+  | 'otherCharges';
 
 export interface ColumnMapping {
   subOrderNum: string;
@@ -61,6 +65,9 @@ export interface ColumnMapping {
   customerName: string;
   gstin: string;
   originalInvoiceRef: string;
+  salesType: string;
+  eco: string;
+  otherCharges: string;
 }
 
 export interface ValidationIssue {
@@ -121,6 +128,8 @@ export interface SalesRecord {
   state: string; // Maps from end_customer_state_new
   stateCode: string; // 2-digit GST state code
   gstin: string;
+  salesType?: string; // e.g., "Direct B2B" | "Direct B2C" | "E-commerce B2C"
+  eco?: string; // e.g., "Meesho" | "Amazon" | "Flipkart" | "Direct"
   hsnCode: string;
   productDescription: string;
   quantity: number; // SIGNED — negative rows remain negative & deduct during consolidation!
@@ -130,7 +139,8 @@ export interface SalesRecord {
   sgst: number; // SIGNED
   igst: number; // SIGNED
   gstAmount: number; // SIGNED — directly from tax_amount or cgst+sgst+igst
-  totalInvoiceValue: number; // SIGNED — taxableValue + gstAmount
+  otherCharges?: number; // SIGNED — freight, insurance, round-off, etc.
+  totalInvoiceValue: number; // SIGNED — taxableValue + gstAmount + otherCharges
   taxModeApplied: TaxMode;
   isNegativeSource: boolean; // True if any monetary/qty value is negative (informational, NOT an error)
   isDuplicate: boolean;
@@ -139,6 +149,11 @@ export interface SalesRecord {
   sourceSheetName?: string;
   sourceRowNumber?: number;
   hasWarning?: boolean;
+  // Unified register origin metadata (for B2B + B2C filtering & cross-tab transparency)
+  sourceRegister?: 'b2b' | 'b2c';
+  b2bDocType?: B2bDocType;
+  b2bTxnType?: B2bTxnType;
+  b2bLineItem?: number;
 }
 
 export interface RawSourceRecord {
@@ -173,6 +188,8 @@ export interface MonthDataset {
   updatedAt?: string;
 }
 
+export type RegisterScope = 'all' | 'b2b' | 'b2c';
+
 export interface FilterState {
   financialYear: string; // 'ALL' or 'FY 2025-26'
   months: string[]; // empty = all in scope
@@ -182,6 +199,9 @@ export interface FilterState {
   states: string[];
   hsnCodes: string[];
   products: string[];
+  salesTypes: string[];
+  ecos: string[];
+  registerScope: RegisterScope; // 'all' (B2B + B2C), 'b2b', or 'b2c'
   invoiceSearch: string;
   gstRates: number[];
   includeArchived: boolean;
@@ -197,9 +217,36 @@ export interface SavedView {
   updatedAt?: string;
 }
 
+export interface TcsConfig {
+  autoCalculateTcs: boolean;
+  tcsRate: number; // Percentage, e.g., 0.5 for 0.5%
+}
+
+export interface GstLedgerBalances {
+  openingCreditIgst: number;
+  openingCreditCgst: number;
+  openingCreditSgst: number;
+  cashLedgerIgst: number;
+  cashLedgerCgst: number;
+  cashLedgerSgst: number;
+  openingTcsBalance: number;
+  useAutoTcsForCash: boolean;
+}
+
 export interface UserSettings {
   companyName: string;
   gstin: string;
+  businessState: string; // Mandatory when GSTIN is not provided
+  businessStateCode: string; // 2-digit GST state code
+  defaultFy: string; // Optional e.g., 'FY 2025-26' | 'FY 2026-27'
+  autoCalculateTcs: boolean; // Toggle TCS auto-calculation (ECO taxable sales only)
+  tcsRate: number; // Percentage e.g., 0.5 (default for Meesho/ECOs)
+  defaultSalesType: string; // e.g., 'E-commerce B2C'
+  defaultEco: string; // e.g., 'Meesho'
+  activeChannels: string[]; // e.g., ['Direct B2B', 'Direct B2C', 'E-commerce B2C']
+  activeEcos: string[]; // e.g., ['Meesho', 'Amazon', 'Flipkart', 'Direct']
+  trackedGstRates: number[]; // e.g., [0, 5, 12, 18, 28]
+  onboardingCompleted: boolean;
   defaultTaxMode: TaxMode;
   logoDataUrl: string;
   currency: 'INR';
@@ -304,6 +351,14 @@ export interface PeriodMetrics {
   netTaxable: number;
   netGst: number;
   netQty: number;
+  grossOtherCharges: number;
+  returnOtherCharges: number;
+  netOtherCharges: number;
+  // Strictly calculated ONLY on taxable ECO sales (never B2B, never Direct, never 0% exempt goods)
+  tcsEligibleNetTaxable: number;
+  tcsValue: number;
+  tcsRateApplied: number;
+  tcsEnabled: boolean;
   avgInvoiceValue: number;
   periodReturnPct: number;
   cohortReturnPct: number | null;
@@ -338,6 +393,7 @@ export interface TimeSeriesPoint {
   netTaxable: number;
   netGst: number;
   netQty: number;
+  tcsValue?: number;
   invoiceCount: number;
   returnCount: number;
   returnPct: number;
@@ -424,3 +480,92 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
 }
+
+// ================= B2B TRANSACTIONS REGISTER TYPES =================
+
+export type B2bDocType = 'Tax Invoice' | 'Bill of Supply';
+export type B2bTxnType = 'Sales' | 'Purchase' | 'Credit Note' | 'Debit Note';
+
+export type B2bCanonicalField =
+  | 'docType'
+  | 'txnType'
+  | 'fy'
+  | 'month'
+  | 'invoiceNo'
+  | 'invoiceDate'
+  | 'partyName'
+  | 'gstin'
+  | 'placeOfSupply'
+  | 'lineItem'
+  | 'hsn'
+  | 'qty'
+  | 'rate'
+  | 'amount'
+  | 'gstPercent'
+  | 'gstAmount'
+  | 'otherCharges'
+  | 'grandTotal';
+
+export type B2bColumnMapping = Record<B2bCanonicalField, string>;
+
+export interface B2bRecord {
+  id: string;
+  docType: B2bDocType;
+  txnType: B2bTxnType;
+  financialYear: string; // e.g., "FY 2026-27"
+  monthNumber: number; // 1..12
+  monthKey: string; // YYYY-MM (Indian FY rule)
+  quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+  invoiceNo: string;
+  invoiceDate: string; // ISO YYYY-MM-DD
+  partyName: string;
+  gstin: string;
+  state: string;
+  stateCode: string;
+  lineItem: number; // 1, 2, 3...
+  hsn: string;
+  qty: number;
+  rate: number;
+  amount: number; // Taxable base (qty * rate)
+  gstPercent: number; // GST %
+  gstAmount: number;
+  /** Stored ONLY for grand_total reconciliation, raw export & invoice detail view. EXCLUDED from all B2B analysis! */
+  otherCharges: number;
+  grandTotal: number;
+  isDemo?: boolean;
+  sourceFileName?: string;
+  sourceSheetName?: string;
+  sourceRowNumber?: number;
+  hasWarning?: boolean;
+  /** Distinguishes rows uploaded from the dedicated GSTR-2B Purchase tab vs B2B register */
+  sourceTag?: 'b2b' | 'gstr2b';
+}
+
+export interface B2bFilterState {
+  fy: string; // 'ALL' | 'FY 2026-27' ...
+  months: string[]; // monthKeys
+  docTypes: B2bDocType[];
+  txnTypes: B2bTxnType[];
+  states: string[];
+  hsns: string[];
+  gstRates: number[];
+  parties: string[];
+  search: string;
+}
+
+export interface B2bValidationSummary {
+  totalRows: number;
+  importedRows: number;
+  skippedRows: number;
+  warningCount: number;
+  gstMismatchCount: number;
+  stateGstinMismatchCount: number;
+  docTypeCounts: Record<B2bDocType, number>;
+  txnTypeCounts: Record<B2bTxnType, number>;
+  totalAmountExOther: number;
+  totalGst: number;
+  totalOtherChargesRaw: number; // Only shown on upload reconciliation check
+  totalGrandTotalRaw: number;   // Only shown on upload reconciliation check
+  issues: ValidationIssue[];
+}
+

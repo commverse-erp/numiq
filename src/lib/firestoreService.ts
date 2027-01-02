@@ -15,7 +15,9 @@ import {
 import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
   AnomalyStatus,
+  B2bRecord,
   DataQualitySummary,
+  GstLedgerBalances,
   MonthDataset,
   RawSourceRecord,
   RecordKind,
@@ -30,12 +32,34 @@ const CHUNK_SIZE = 180; // Safely under 1MB Firestore document limit and <= 250 
 export const DEFAULT_SETTINGS: UserSettings = {
   companyName: 'NUMIQ',
   gstin: '',
+  businessState: '',
+  businessStateCode: '',
+  defaultFy: 'FY 2025-26',
+  autoCalculateTcs: true,
+  tcsRate: 0.5,
+  defaultSalesType: 'E-commerce B2C',
+  defaultEco: 'Meesho',
+  activeChannels: ['Direct B2B', 'Direct B2C', 'E-commerce B2C'],
+  activeEcos: ['Meesho', 'Amazon', 'Flipkart', 'Direct'],
+  trackedGstRates: [0, 5, 12, 18, 28],
+  onboardingCompleted: false,
   defaultTaxMode: 'exclusive',
   logoDataUrl: '',
   currency: 'INR',
   hiddenKpis: [],
   sectionOrder: ['kpis', 'trends', 'health', 'insights'],
   chartTypes: { mainTrend: 'bar', returnsTrend: 'line' },
+};
+
+export const DEFAULT_GST_LEDGER_BALANCES: GstLedgerBalances = {
+  openingCreditIgst: 0,
+  openingCreditCgst: 0,
+  openingCreditSgst: 0,
+  cashLedgerIgst: 0,
+  cashLedgerCgst: 0,
+  cashLedgerSgst: 0,
+  openingTcsBalance: 0,
+  useAutoTcsForCash: true,
 };
 
 function chunkArray<T>(arr: T[], size: number): T[][] {
@@ -60,6 +84,21 @@ export async function loadUserSettings(uid: string): Promise<UserSettings> {
     return {
       companyName: typeof d.companyName === 'string' ? d.companyName : DEFAULT_SETTINGS.companyName,
       gstin: typeof d.gstin === 'string' ? d.gstin : '',
+      businessState: typeof d.businessState === 'string' ? d.businessState : '',
+      businessStateCode: typeof d.businessStateCode === 'string' ? d.businessStateCode : '',
+      defaultFy: typeof d.defaultFy === 'string' ? d.defaultFy : DEFAULT_SETTINGS.defaultFy,
+      autoCalculateTcs: typeof d.autoCalculateTcs === 'boolean' ? d.autoCalculateTcs : true,
+      tcsRate: typeof d.tcsRate === 'number' && Number.isFinite(d.tcsRate) ? Math.max(0, Math.min(28, d.tcsRate)) : 0.5,
+      defaultSalesType: typeof d.defaultSalesType === 'string' ? d.defaultSalesType : DEFAULT_SETTINGS.defaultSalesType,
+      defaultEco: typeof d.defaultEco === 'string' ? d.defaultEco : DEFAULT_SETTINGS.defaultEco,
+      activeChannels: Array.isArray(d.activeChannels) ? d.activeChannels.map(String) : DEFAULT_SETTINGS.activeChannels,
+      activeEcos: Array.isArray(d.activeEcos) ? d.activeEcos.map(String) : DEFAULT_SETTINGS.activeEcos,
+      trackedGstRates: Array.isArray(d.trackedGstRates)
+        ? d.trackedGstRates.map(Number).filter((n) => Number.isFinite(n))
+        : DEFAULT_SETTINGS.trackedGstRates,
+      onboardingCompleted: typeof d.onboardingCompleted === 'boolean'
+        ? d.onboardingCompleted
+        : Boolean(d.companyName && d.companyName !== 'NUMIQ'),
       defaultTaxMode: d.defaultTaxMode === 'inclusive' ? 'inclusive' : 'exclusive',
       logoDataUrl: typeof d.logoDataUrl === 'string' ? d.logoDataUrl : '',
       currency: 'INR',
@@ -77,9 +116,26 @@ export async function saveUserSettings(uid: string, settings: UserSettings): Pro
   try {
     const ref = doc(db, 'users', uid);
     const snap = await getDoc(ref);
+    const safeTcsRate = Number.isFinite(settings.tcsRate)
+      ? Math.max(0, Math.min(28, Math.round(settings.tcsRate * 1000) / 1000))
+      : 0.5;
     const payload = {
       companyName: settings.companyName.trim().slice(0, 120) || 'NUMIQ',
       gstin: settings.gstin.trim().toUpperCase().slice(0, 20),
+      businessState: (settings.businessState || '').trim().slice(0, 64),
+      businessStateCode: (settings.businessStateCode || '').trim().slice(0, 4),
+      defaultFy: (settings.defaultFy || '').trim().slice(0, 16),
+      autoCalculateTcs: Boolean(settings.autoCalculateTcs),
+      tcsRate: safeTcsRate,
+      defaultSalesType: (settings.defaultSalesType || 'E-commerce B2C').trim().slice(0, 40),
+      defaultEco: (settings.defaultEco || 'Meesho').trim().slice(0, 40),
+      activeChannels: (settings.activeChannels || DEFAULT_SETTINGS.activeChannels).map(String).slice(0, 20),
+      activeEcos: (settings.activeEcos || DEFAULT_SETTINGS.activeEcos).map(String).slice(0, 30),
+      trackedGstRates: (settings.trackedGstRates || DEFAULT_SETTINGS.trackedGstRates)
+        .map(Number)
+        .filter((n) => Number.isFinite(n))
+        .slice(0, 15),
+      onboardingCompleted: Boolean(settings.onboardingCompleted),
       defaultTaxMode: settings.defaultTaxMode,
       logoDataUrl: settings.logoDataUrl.slice(0, 175000),
       hiddenKpis: settings.hiddenKpis.slice(0, 30),
@@ -422,5 +478,152 @@ export async function deleteSavedView(uid: string, viewId: string): Promise<void
     await deleteDoc(doc(db, 'users', uid, 'savedViews', viewId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ================= B2B TRANSACTIONS REGISTER PERSISTENCE =================
+
+export async function loadAllB2bRecords(uid: string): Promise<B2bRecord[]> {
+  const path = `users/${uid}/b2bChunks`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users', uid, 'b2bChunks'), where('ownerId', '==', uid), limit(200))
+    );
+    const sorted = snap.docs
+      .map((d) => d.data())
+      .sort((a, b) => Number(a.chunkIndex || 0) - Number(b.chunkIndex || 0));
+    const records: B2bRecord[] = [];
+    for (const ch of sorted) {
+      if (Array.isArray(ch.rows)) {
+        records.push(...(ch.rows as B2bRecord[]));
+      }
+    }
+    return records;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteAllB2bRecords(uid: string): Promise<void> {
+  const path = `users/${uid}/b2bChunks`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users', uid, 'b2bChunks'), where('ownerId', '==', uid), limit(250))
+    );
+    if (snap.empty) return;
+    let batch = writeBatch(db);
+    let ops = 0;
+    for (const d of snap.docs) {
+      batch.delete(d.ref);
+      ops++;
+      if (ops >= 200) {
+        await batch.commit();
+        batch = writeBatch(db);
+        ops = 0;
+      }
+    }
+    if (ops > 0) await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveB2bRecords(
+  uid: string,
+  records: B2bRecord[],
+  meta?: { fileName?: string; isDemo?: boolean }
+): Promise<void> {
+  const path = `users/${uid}/b2bChunks`;
+  try {
+    await deleteAllB2bRecords(uid);
+    if (records.length === 0) return;
+    const cleaned = cleanForFirestore(records);
+    const groups = chunkArray(cleaned, CHUNK_SIZE);
+    let batch = writeBatch(db);
+    let ops = 0;
+    for (let i = 0; i < groups.length; i++) {
+      const chunkId = `b2b_${String(i).padStart(4, '0')}`;
+      const ref = doc(db, 'users', uid, 'b2bChunks', chunkId);
+      batch.set(ref, {
+        ownerId: uid,
+        chunkIndex: i,
+        rows: groups[i],
+        fileName: (meta?.fileName || '').slice(0, 200),
+        isDemo: Boolean(meta?.isDemo),
+        createdAt: serverTimestamp(),
+      });
+      ops++;
+      if (ops >= 15) {
+        await batch.commit();
+        batch = writeBatch(db);
+        ops = 0;
+      }
+    }
+    if (ops > 0) await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ================= GST ELECTRONIC CASH & CREDIT LEDGER PERSISTENCE =================
+
+function sanitizeNum(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : 0;
+}
+
+export async function loadGstLedgerBalances(uid: string): Promise<GstLedgerBalances> {
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (!snap.exists()) return DEFAULT_GST_LEDGER_BALANCES;
+    const raw = snap.data()?.gstLedgerBalances;
+    if (!raw || typeof raw !== 'object') return DEFAULT_GST_LEDGER_BALANCES;
+    const b = raw as Partial<GstLedgerBalances>;
+    return {
+      openingCreditIgst: sanitizeNum(b.openingCreditIgst),
+      openingCreditCgst: sanitizeNum(b.openingCreditCgst),
+      openingCreditSgst: sanitizeNum(b.openingCreditSgst),
+      cashLedgerIgst: sanitizeNum(b.cashLedgerIgst),
+      cashLedgerCgst: sanitizeNum(b.cashLedgerCgst),
+      cashLedgerSgst: sanitizeNum(b.cashLedgerSgst),
+      openingTcsBalance: sanitizeNum(b.openingTcsBalance),
+      useAutoTcsForCash: typeof b.useAutoTcsForCash === 'boolean' ? b.useAutoTcsForCash : true,
+    };
+  } catch {
+    return DEFAULT_GST_LEDGER_BALANCES;
+  }
+}
+
+export async function saveGstLedgerBalances(uid: string, balances: GstLedgerBalances): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    const ref = doc(db, 'users', uid);
+    const snap = await getDoc(ref);
+    const safe: GstLedgerBalances = {
+      openingCreditIgst: sanitizeNum(balances.openingCreditIgst),
+      openingCreditCgst: sanitizeNum(balances.openingCreditCgst),
+      openingCreditSgst: sanitizeNum(balances.openingCreditSgst),
+      cashLedgerIgst: sanitizeNum(balances.cashLedgerIgst),
+      cashLedgerCgst: sanitizeNum(balances.cashLedgerCgst),
+      cashLedgerSgst: sanitizeNum(balances.cashLedgerSgst),
+      openingTcsBalance: sanitizeNum(balances.openingTcsBalance),
+      useAutoTcsForCash: Boolean(balances.useAutoTcsForCash),
+    };
+    if (snap.exists()) {
+      await updateDoc(ref, { gstLedgerBalances: safe, updatedAt: serverTimestamp() });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        companyName: DEFAULT_SETTINGS.companyName,
+        defaultTaxMode: DEFAULT_SETTINGS.defaultTaxMode,
+        currency: 'INR',
+        gstLedgerBalances: safe,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

@@ -2,8 +2,10 @@ import jsPDF from 'jspdf';
 import type {
   AiInsightsPayload,
   AnomalyItem,
+  B2bRecord,
   ConcentrationAnalysis,
   ContributorRow,
+  GstLedgerBalances,
   HealthScoreResult,
   PeriodMetrics,
   SalesRecord,
@@ -12,6 +14,8 @@ import type {
 } from '../types/sales';
 import { formatINR, formatNumber, formatPercent } from './format';
 import { computeFyMonthlyBenchmark } from './fyBenchmark';
+import { computeNetTcs, isTcsEligibleSale } from './calculationEngine';
+import { buildGstReturnsReport } from './gstReturnsEngine';
 import { INDIA_STATES, getStateZone, type IndiaZone } from './indiaGeo';
 
 export interface PdfSectionOption {
@@ -42,12 +46,14 @@ export const PDF_SECTIONS: PdfSectionOption[] = [
   { id: 'vs_fy_avg', label: '2. Month vs FY Monthly Average', description: 'Annual mean benchmark cards, diverging variance chart & metric table', defaultEnabled: true },
   { id: 'india_map', label: '3. India Map & State Analysis', description: 'Color-coded India map, Sales vs Returns donut & top states', defaultEnabled: true },
   { id: 'trends_waterfall', label: '4. Revenue Flow & Monthly Trends', description: 'Signed consolidation waterfall, monthly combo chart & zone ring', defaultEnabled: true },
-  { id: 'regional_zones', label: '5. Regional Zone & State Share', description: 'Zone revenue ranking, return-rate comparison & leading states by zone', defaultEnabled: true },
-  { id: 'weekday_velocity', label: '6. Weekday Demand & AOV Velocity', description: 'Order count, net revenue, AOV curve & weekday vs weekend split', defaultEnabled: true },
-  { id: 'hsn_gst', label: '7. HSN Mix, GST Slabs & Tax Card', description: 'GST slab pie visual, HSN bars & compact tax summary', defaultEnabled: true },
-  { id: 'product_leaders', label: '8. Top Products & High-Return SKUs', description: 'Leading revenue SKUs, highest return-rate SKUs & compact matrix', defaultEnabled: true },
-  { id: 'returns_risk', label: '9. Returns & Risk Bubble Matrix', description: 'Risk bubble matrix, top return bars & quick flags', defaultEnabled: true },
-  { id: 'insights_health', label: '10. Health Radar & Conclusions', description: '5-axis radar chart, concentration arcs & crisp action cards', defaultEnabled: true },
+  { id: 'channel_eco', label: '5. Channels, Sales Type & ECO Mix', description: 'Direct B2B/B2C vs E-commerce split, ECO comparison & taxable ECO TCS', defaultEnabled: true },
+  { id: 'regional_zones', label: '6. Regional Zone & State Share', description: 'Zone revenue ranking, return-rate comparison & leading states by zone', defaultEnabled: true },
+  { id: 'weekday_velocity', label: '7. Weekday Demand & AOV Velocity', description: 'Order count, net revenue, AOV curve & weekday vs weekend split', defaultEnabled: true },
+  { id: 'hsn_gst', label: '8. HSN Mix, GST Slabs & Tax Card', description: 'GST slab pie visual, HSN bars & compact tax summary', defaultEnabled: true },
+  { id: 'product_leaders', label: '9. Top Products & High-Return SKUs', description: 'Leading revenue SKUs, highest return-rate SKUs & compact matrix', defaultEnabled: true },
+  { id: 'returns_risk', label: '10. Returns & Risk Bubble Matrix', description: 'Risk bubble matrix, top return bars & quick flags', defaultEnabled: true },
+  { id: 'insights_health', label: '11. Health Radar & Conclusions', description: '5-axis radar chart, concentration arcs & crisp action cards', defaultEnabled: true },
+  { id: 'gst_returns', label: '12. GST Returns (GSTR-1 & 3B)', description: 'GSTR-1 supply mix, Table 3.1/4/6.1 tax liability vs ITC & Table 14 ECO TCS', defaultEnabled: true },
 ];
 
 export interface PdfReportInput {
@@ -67,11 +73,16 @@ export interface PdfReportInput {
   hsns: ContributorRow[];
   products: ContributorRow[];
   gstSlabs: ContributorRow[];
+  salesTypes: ContributorRow[];
+  ecos: ContributorRow[];
   anomalies: AnomalyItem[];
   healthScore: HealthScoreResult;
   concentration: ConcentrationAnalysis;
   observations: string[];
   aiInsights: AiInsightsPayload | null;
+  b2bRecords?: B2bRecord[];
+  selectedMonthKeys?: string[];
+  ledgerBalances?: GstLedgerBalances;
 }
 
 function getOpts(input: PdfReportInput): PdfReportOptions {
@@ -510,7 +521,16 @@ async function drawSlideOverview(input: PdfReportInput, pageNum: number, totalPa
     { label: 'Net Units Sold', val: formatNumber(current.netQty), sub: `${formatNumber(current.grossQty)} sold · ${formatNumber(current.returnQty)} ret`, color: THEME.gold },
     { label: 'Return Rate (%)', val: formatPercent(current.periodReturnPct), sub: current.cohortReturnPct !== null ? `Matched: ${formatPercent(current.cohortReturnPct)}` : 'Period return ratio', color: THEME.terracotta },
     { label: 'Net Taxable Value', val: formatINR(current.netTaxable, current.netTaxable >= 1e7), sub: 'After returns & adjustments', color: THEME.espresso },
-    { label: 'TCS Value (0.5%)', val: formatINR(current.netTaxable * 0.005, current.netTaxable * 0.005 >= 1e7), sub: 'Net Taxable × 0.5% (Meesho)', color: THEME.gold },
+    {
+      label: current.tcsEnabled ? `TCS Value (${current.tcsRateApplied}%)` : 'TCS Value (Off)',
+      val: formatINR(current.tcsValue, current.tcsValue >= 1e7),
+      sub: !current.tcsEnabled
+        ? 'Disabled in Company Master'
+        : current.tcsEligibleNetTaxable > 0
+        ? 'Taxable ECO sales only'
+        : 'No taxable ECO sales (excl. B2B/Exempt)',
+      color: THEME.gold,
+    },
     { label: 'Net GST Liability', val: formatINR(current.netGst, current.netGst >= 1e7), sub: current.salesClampedDateCount + current.returnsClampedDateCount > 0 ? `${current.salesClampedDateCount + current.returnsClampedDateCount} dates aligned` : 'Net tax balance', color: THEME.teal },
     { label: 'Net Sales Realized', val: formatINR(current.netInvoice, current.netInvoice >= 1e7), sub: pctDiff(current.netInvoice, previous?.netInvoice) || 'Gross minus Returns', highlight: true },
   ];
@@ -2380,6 +2400,309 @@ function drawSlideProductLeaders(input: PdfReportInput, pageNum: number, totalPa
   return canvas.toDataURL('image/jpeg', 0.92);
 }
 
+// ========================================================
+// SLIDE: CHANNELS, SALES TYPE & ECO MIX
+// ========================================================
+function drawSlideChannelEco(input: PdfReportInput, pageNum: number, totalPages: number): string {
+  const { canvas, ctx } = createSlideCanvas();
+  const { settings, periodLabel, isDemoIncluded, salesTypes, ecos } = input;
+  const opts = getOpts(input);
+  const company = resolveBrandName(settings.companyName);
+
+  // Header Banner
+  drawBanner(
+    ctx,
+    42,
+    28,
+    SLIDE_W - 84,
+    66,
+    'CHANNELS, SALES TYPE & ECO PERFORMANCE',
+    THEME.espressoDark,
+    '#F8F1EA',
+    25
+  );
+
+  // Subtitle
+  ctx.save();
+  ctx.fillStyle = THEME.muted;
+  ctx.font = `600 13.5px ${FONT_SANS}`;
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    `${company}  ·  Direct B2B / Direct B2C / E-commerce B2C & Marketplace Operator Mix  ·  ${periodLabel}`,
+    SLIDE_W / 2,
+    114
+  );
+  ctx.restore();
+
+  const totalNet = salesTypes.reduce((sum, r) => sum + r.netInvoice, 0);
+  const directEco = ecos.find((e) => e.label.toLowerCase() === 'direct');
+  const tcsConfig = {
+    autoCalculateTcs: input.settings.autoCalculateTcs ?? true,
+    tcsRate: input.settings.tcsRate ?? 0.5,
+  };
+  const totalTcsStats = computeNetTcs(input.sales, input.returns, tcsConfig);
+  const ecomShare = totalNet > 0 ? ((totalNet - (directEco?.netInvoice ?? 0)) / totalNet) * 100 : 0;
+
+  // Top 4 KPI Tiles
+  const kpiGap = 18;
+  const kpiW = (SLIDE_W - 84 - kpiGap * 3) / 4;
+  const kpiY = 132;
+  const kpiH = 112;
+  const topTypes = salesTypes.slice(0, 3);
+  const accents = [THEME.forest, THEME.espresso, THEME.gold];
+
+  for (let i = 0; i < 3; i++) {
+    const st = topTypes[i];
+    const x = 42 + i * (kpiW + kpiGap);
+    if (st) {
+      const share = totalNet > 0 ? (st.netInvoice / totalNet) * 100 : 0;
+      const retTxt = `Share ${share.toFixed(1)}% · Ret ${st.periodReturnPct.toFixed(1)}%`;
+      drawKpiTile(ctx, x, kpiY, kpiW, kpiH, st.label, fmtShortINR(st.netInvoice), retTxt, {
+        accentColor: accents[i],
+      });
+    } else {
+      drawKpiTile(ctx, x, kpiY, kpiW, kpiH, 'Unused Channel', '₹0', 'No transactions in period', {
+        accentColor: THEME.creamBorder,
+      });
+    }
+  }
+
+  drawKpiTile(
+    ctx,
+    42 + 3 * (kpiW + kpiGap),
+    kpiY,
+    kpiW,
+    kpiH,
+    tcsConfig.autoCalculateTcs ? `ECO Share & TCS (${tcsConfig.tcsRate}%)` : 'ECO Share & TCS (Off)',
+    `${ecomShare.toFixed(1)}% ECO`,
+    tcsConfig.autoCalculateTcs
+      ? `Taxable ECO TCS: ${formatINR(totalTcsStats.tcsValue, false)}`
+      : 'TCS disabled in Company Master',
+    { highlight: true }
+  );
+
+  // Middle Row: Left Donut (Sales Type) + Right Grouped Bars (ECO)
+  const midY = 266;
+  const midH = opts.includeMetricTables ? 396 : (opts.includeTakeaways ? 688 : 776);
+  const leftW = 540;
+  const rightX = 42 + leftW + 24;
+  const rightW = SLIDE_W - 42 - rightX;
+
+  // Left Card: Donut
+  drawCard(ctx, 42, midY, leftW, midH, { fill: THEME.cream, border: THEME.creamBorder, radius: 18, shadow: true });
+  drawCardTitle(ctx, 'Net Sales by Sales Type', 42 + leftW / 2, midY + 34, THEME.espressoDark, 16);
+
+  const pieItems = salesTypes.filter((s) => s.netInvoice > 0);
+  const pieTotal = pieItems.reduce((a, b) => a + b.netInvoice, 0);
+  const cx = 42 + leftW / 2;
+  const cy = midY + Math.min(200, midH * 0.45);
+  const outerR = Math.min(115, midH * 0.28);
+  const innerR = outerR * 0.58;
+
+  if (pieTotal > 0) {
+    let startAngle = -Math.PI / 2;
+    pieItems.forEach((item, idx) => {
+      const slice = (item.netInvoice / pieTotal) * Math.PI * 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, outerR, startAngle, startAngle + slice);
+      ctx.closePath();
+      ctx.fillStyle = THEME.chartSeries[idx % THEME.chartSeries.length];
+      ctx.fill();
+      ctx.restore();
+      startAngle += slice;
+    });
+    // Inner cutout
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+    ctx.fillStyle = THEME.cream;
+    ctx.fill();
+    ctx.fillStyle = THEME.espressoDark;
+    ctx.font = `700 20px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(fmtShortINR(pieTotal), cx, cy + 2);
+    ctx.fillStyle = THEME.muted;
+    ctx.font = `600 11px ${FONT_SANS}`;
+    ctx.fillText('TOTAL NET', cx, cy + 20);
+    ctx.restore();
+
+    // Legend below donut
+    const legStartY = cy + outerR + 30;
+    pieItems.slice(0, 4).forEach((item, idx) => {
+      const ly = legStartY + idx * 24;
+      const pct = (item.netInvoice / pieTotal) * 100;
+      ctx.save();
+      ctx.fillStyle = THEME.chartSeries[idx % THEME.chartSeries.length];
+      roundRectPath(ctx, 76, ly - 9, 14, 14, 4);
+      ctx.fill();
+      ctx.fillStyle = THEME.ink;
+      ctx.font = `600 12.5px ${FONT_SANS}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(truncateText(ctx, item.label, 210), 98, ly + 2);
+      ctx.textAlign = 'right';
+      ctx.font = `700 12.5px ${FONT_SANS}`;
+      ctx.fillStyle = THEME.forest;
+      ctx.fillText(`${fmtShortINR(item.netInvoice)} (${pct.toFixed(1)}%)`, 42 + leftW - 32, ly + 2);
+      ctx.restore();
+    });
+  } else {
+    ctx.save();
+    ctx.fillStyle = THEME.muted;
+    ctx.font = `500 13px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('No positive sales type data', cx, cy);
+    ctx.restore();
+  }
+
+  // Right Card: ECO Grouped Bar Chart
+  drawCard(ctx, rightX, midY, rightW, midH, { fill: THEME.cream, border: THEME.creamBorder, radius: 18, shadow: true });
+  drawCardTitle(ctx, 'ECO / Platform: Net Sales vs Returns', rightX + rightW / 2, midY + 34, THEME.espressoDark, 16);
+
+  const chartEcos = ecos.slice(0, 6);
+  const gx = rightX + 76;
+  const gy = midY + 72;
+  const gw = rightW - 110;
+  const gh = midH - 134;
+  const maxVal = Math.max(1, ...chartEcos.map((e) => Math.max(e.netInvoice, e.returnInvoice)));
+
+  // Grid lines
+  ctx.save();
+  ctx.font = `500 11.5px ${FONT_SANS}`;
+  ctx.textAlign = 'right';
+  for (let s = 0; s <= 4; s++) {
+    const val = (maxVal * s) / 4;
+    const py = gy + gh - (gh * s) / 4;
+    ctx.strokeStyle = THEME.creamBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(gx, py);
+    ctx.lineTo(gx + gw, py);
+    ctx.stroke();
+    ctx.fillStyle = THEME.muted;
+    ctx.fillText(fmtShortINR(val), gx - 10, py + 4);
+  }
+  ctx.restore();
+
+  if (chartEcos.length > 0) {
+    const slotW = gw / chartEcos.length;
+    const barW = Math.min(48, slotW * 0.34);
+    chartEcos.forEach((ec, i) => {
+      const centerX = gx + i * slotW + slotW / 2;
+      const netH = Math.max(0, (ec.netInvoice / maxVal) * gh);
+      const retH = Math.max(0, (ec.returnInvoice / maxVal) * gh);
+
+      ctx.save();
+      roundRectPath(ctx, centerX - barW - 3, gy + gh - netH, barW, netH, 5);
+      ctx.fillStyle = THEME.chartSeries[i % THEME.chartSeries.length];
+      ctx.fill();
+
+      roundRectPath(ctx, centerX + 3, gy + gh - retH, barW, retH, 5);
+      ctx.fillStyle = THEME.terracotta;
+      ctx.fill();
+
+      ctx.fillStyle = THEME.forest;
+      ctx.font = `700 11px ${FONT_SANS}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(fmtShortINR(ec.netInvoice), centerX - barW / 2 - 3, gy + gh - netH - 6);
+
+      ctx.fillStyle = THEME.ink;
+      ctx.font = `700 12px ${FONT_SANS}`;
+      ctx.fillText(truncateText(ctx, ec.label, slotW - 10), centerX, gy + gh + 22);
+      ctx.fillStyle = THEME.muted;
+      ctx.font = `500 10.5px ${FONT_SANS}`;
+      ctx.fillText(`Ret ${ec.periodReturnPct.toFixed(1)}%`, centerX, gy + gh + 38);
+      ctx.restore();
+    });
+  }
+
+  // Optional ECO Scorecard Table
+  if (opts.includeMetricTables) {
+    const tY = 684;
+    const tH = opts.includeTakeaways ? 300 : 374;
+    drawCard(ctx, 42, tY, SLIDE_W - 84, tH, { fill: '#FFFFFF', border: THEME.forestDark, radius: 14, shadow: true });
+    ctx.save();
+    roundRectPath(ctx, 42, tY, SLIDE_W - 84, 42, 12);
+    ctx.fillStyle = THEME.forest;
+    ctx.fill();
+    ctx.fillRect(42, tY + 24, SLIDE_W - 84, 18);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 13px ${FONT_SERIF}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('ECO / PLATFORM', 64, tY + 26);
+    ctx.textAlign = 'right';
+    ctx.fillText('ORDERS', 450, tY + 26);
+    ctx.fillText('GROSS SALES', 640, tY + 26);
+    ctx.fillText('RETURNS', 820, tY + 26);
+    ctx.fillText('NET SALES', 1020, tY + 26);
+    ctx.fillText('SHARE %', 1170, tY + 26);
+    ctx.fillText('RETURN %', 1320, tY + 26);
+    ctx.fillText(tcsConfig.autoCalculateTcs ? `EST. TCS (${tcsConfig.tcsRate}%)` : 'EST. TCS (OFF)', 1510, tY + 26);
+    ctx.restore();
+
+    const rows = ecos.slice(0, 6);
+    const rH = (tH - 42) / Math.max(1, rows.length);
+    const rateFrac = tcsConfig.autoCalculateTcs && tcsConfig.tcsRate > 0 ? Math.max(0, tcsConfig.tcsRate) / 100 : 0;
+    rows.forEach((ec, i) => {
+      const ry = tY + 42 + i * rH;
+      const ecoSalesTcs = input.sales
+        .filter((r) => (r.eco || 'Direct') === ec.key && isTcsEligibleSale(r))
+        .reduce((a, b) => a + b.taxableValue, 0);
+      const ecoRetTcs = input.returns
+        .filter((r) => (r.eco || 'Direct') === ec.key && isTcsEligibleSale(r))
+        .reduce((a, b) => a + b.taxableValue, 0);
+      const eligNet = ecoSalesTcs - ecoRetTcs;
+      const tcsVal = rateFrac > 0 && eligNet > 0 ? eligNet * rateFrac : 0;
+      ctx.save();
+      ctx.fillStyle = i % 2 === 0 ? THEME.creamSoft : '#FFFFFF';
+      ctx.fillRect(43, ry, SLIDE_W - 86, rH);
+      ctx.fillStyle = THEME.ink;
+      ctx.font = `700 12.5px ${FONT_SANS}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(truncateText(ctx, ec.label, 250), 64, ry + rH / 2 + 4);
+      ctx.textAlign = 'right';
+      ctx.font = `600 12.5px ${FONT_SANS}`;
+      ctx.fillText(formatNumber(ec.invoiceCount), 450, ry + rH / 2 + 4);
+      ctx.fillText(formatINR(ec.grossInvoice, false), 640, ry + rH / 2 + 4);
+      ctx.fillStyle = THEME.rust;
+      ctx.fillText(formatINR(ec.returnInvoice, false), 820, ry + rH / 2 + 4);
+      ctx.fillStyle = THEME.forest;
+      ctx.font = `700 12.5px ${FONT_SANS}`;
+      ctx.fillText(formatINR(ec.netInvoice, false), 1020, ry + rH / 2 + 4);
+      ctx.fillStyle = THEME.ink;
+      ctx.font = `600 12.5px ${FONT_SANS}`;
+      ctx.fillText(`${ec.contributionPct.toFixed(1)}%`, 1170, ry + rH / 2 + 4);
+      ctx.fillStyle = ec.periodReturnPct >= 14 ? THEME.terracotta : THEME.sage;
+      ctx.font = `700 12.5px ${FONT_SANS}`;
+      ctx.fillText(`${ec.periodReturnPct.toFixed(1)}%`, 1320, ry + rH / 2 + 4);
+      ctx.fillStyle = tcsVal > 0 ? THEME.gold : THEME.muted;
+      ctx.fillText(tcsVal > 0 ? formatINR(tcsVal, false) : '—', 1510, ry + rH / 2 + 4);
+      ctx.restore();
+    });
+  }
+
+  if (opts.includeTakeaways) {
+    const leadType = topTypes[0];
+    const leadEco = ecos[0];
+    const otherChgNote = input.current.netOtherCharges !== 0
+      ? ` · Net other charges: ${formatINR(input.current.netOtherCharges, false)}`
+      : '';
+    drawQuickTakeawayStrip(ctx, 42, 1002, SLIDE_W - 84, 72, [
+      leadType ? `Primary channel: ${leadType.label} drives ${totalNet > 0 ? ((leadType.netInvoice / totalNet) * 100).toFixed(1) : '0.0'}% of net sales.` : 'No sales type entries loaded.',
+      leadEco ? `Top platform: ${leadEco.label} (${fmtShortINR(leadEco.netInvoice)} net, ${leadEco.periodReturnPct.toFixed(1)}% return rate).` : 'No ECO platform entries loaded.',
+      tcsConfig.autoCalculateTcs
+        ? totalTcsStats.tcsValue > 0
+          ? `Taxable ECO TCS (${tcsConfig.tcsRate}%): ${formatINR(totalTcsStats.tcsValue, false)}${otherChgNote}.`
+          : `No taxable ECO sales (B2B, Direct & exempt goods carry ₹0 TCS)${otherChgNote}.`
+        : `Auto-TCS is disabled in Company Master${otherChgNote}.`,
+    ]);
+  }
+
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
+
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -2387,6 +2710,362 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = reject;
     img.src = src;
   });
+}
+
+// ========================================================
+// SLIDE 12: GST RETURNS (GSTR-1 & GSTR-3B)
+// ========================================================
+function drawSlideGstReturns(input: PdfReportInput, pageNum: number, totalPages: number): string {
+  const { canvas, ctx } = createSlideCanvas();
+  const { settings, periodLabel, isDemoIncluded, sales, returns } = input;
+  const opts = getOpts(input);
+  const company = resolveBrandName(settings.companyName);
+  const sellerStateCode =
+    settings.gstin && /^\d{2}/.test(settings.gstin)
+      ? settings.gstin.slice(0, 2)
+      : settings.businessStateCode || '';
+  const tcsConfig = {
+    autoCalculateTcs: settings.autoCalculateTcs ?? true,
+    tcsRate: typeof settings.tcsRate === 'number' && Number.isFinite(settings.tcsRate) ? settings.tcsRate : 0.5,
+  };
+
+  const report = buildGstReturnsReport(
+    sales,
+    returns,
+    input.b2bRecords || [],
+    input.selectedMonthKeys || [],
+    sellerStateCode,
+    tcsConfig,
+    input.ledgerBalances
+  );
+
+  // Header Banner
+  drawBanner(
+    ctx,
+    42,
+    28,
+    SLIDE_W - 84,
+    66,
+    'GST RETURNS SUMMARY — GSTR-1 & GSTR-3B',
+    THEME.forest,
+    '#F8F1EA',
+    25
+  );
+
+  // Subtitle
+  ctx.save();
+  ctx.fillStyle = THEME.muted;
+  ctx.font = `600 13.5px ${FONT_SANS}`;
+  ctx.textAlign = 'center';
+  const gstinLabel = settings.gstin ? `GSTIN ${settings.gstin}` : sellerStateCode ? `State Code ${sellerStateCode}` : 'Unregistered / State Pending';
+  ctx.fillText(
+    `${company}  ·  ${gstinLabel}  ·  ${periodLabel}  ·  Filing-Ready Snapshot`,
+    SLIDE_W / 2,
+    114
+  );
+  ctx.restore();
+
+  // Top 5 KPI Tiles
+  const kpiGap = 14;
+  const kpiW = (SLIDE_W - 84 - kpiGap * 4) / 5;
+  const kpiY = 132;
+  const kpiH = 108;
+  const net61 = report.table61NetPayable;
+  const fs = report.finalSettlement;
+  const cashPayable = fs.netCashPayableChallan.total;
+  const isPayable = cashPayable > 0;
+
+  drawKpiTile(
+    ctx,
+    42,
+    kpiY,
+    kpiW,
+    kpiH,
+    'Outward Taxable (3.1a)',
+    fmtShortINR(report.table31OutwardTaxable.taxableValue),
+    `Exempt/Nil: ${fmtShortINR(report.table31NilExempt)}`,
+    { accentColor: THEME.forest }
+  );
+  drawKpiTile(
+    ctx,
+    42 + (kpiW + kpiGap),
+    kpiY,
+    kpiW,
+    kpiH,
+    'Output GST (GSTR-3B)',
+    fmtShortINR(report.table31OutwardTaxable.totalTax),
+    `IGST ${fmtShortINR(report.table31OutwardTaxable.igst)}`,
+    { accentColor: THEME.espresso }
+  );
+  drawKpiTile(
+    ctx,
+    42 + 2 * (kpiW + kpiGap),
+    kpiY,
+    kpiW,
+    kpiH,
+    'Eligible ITC (Table 4A)',
+    fmtShortINR(report.table4Itc.totalTax),
+    `${report.table4Itc.gstr2bInvoices} 2B · ${report.table4Itc.purchaseInvoices} total inv.`,
+    { accentColor: THEME.teal }
+  );
+  drawKpiTile(
+    ctx,
+    42 + 3 * (kpiW + kpiGap),
+    kpiY,
+    kpiW,
+    kpiH,
+    isPayable ? 'Net Cash Payable (PMT-06)' : 'Closing Credit C/F',
+    fmtShortINR(isPayable ? cashPayable : fs.closingCreditLedger.total),
+    isPayable ? `After ITC + TCS + ECL` : `₹0 cash payable`,
+    { accentColor: isPayable ? THEME.rust : THEME.sage }
+  );
+  drawKpiTile(
+    ctx,
+    42 + 4 * (kpiW + kpiGap),
+    kpiY,
+    kpiW,
+    kpiH,
+    tcsConfig.autoCalculateTcs ? `ECO TCS u/s 52 (${tcsConfig.tcsRate}%)` : 'ECO TCS u/s 52 (Off)',
+    fmtShortINR(report.gstr1Totals.totalEcoTcs),
+    `${report.ecoSec52.length} taxable ECO platform(s)`,
+    { accentColor: THEME.gold }
+  );
+
+  // Two Main Panels
+  const bodyY = 262;
+  const bodyH = 716;
+  const leftW = 720;
+  const rightX = 42 + leftW + 24;
+  const rightW = SLIDE_W - 42 - rightX;
+
+  // LEFT CARD: GSTR-1 Outward Supply Mix (Horizontal Bars)
+  drawCard(ctx, 42, bodyY, leftW, bodyH, { fill: THEME.creamSoft, border: THEME.creamBorder, radius: 22 });
+  drawCardTitle(ctx, 'GSTR-1 Outward Supply Mix (Taxable Value)', 42 + leftW / 2, bodyY + 38, THEME.espressoDark, 20);
+
+  const g1Buckets = [
+    { label: 'Table 4 · B2B Invoices', sub: `${report.b2bInvoices.length} invoices`, value: report.gstr1Totals.b2bTaxable, color: THEME.forest },
+    { label: 'Table 5 · B2CL (> ₹2.5L)', sub: `${report.b2cl.length} invoices`, value: report.gstr1Totals.b2clTaxable, color: THEME.teal },
+    { label: 'Table 7 · B2CS (Net)', sub: `${report.b2cs.length} rate/state buckets`, value: report.gstr1Totals.b2csTaxable, color: THEME.gold },
+    { label: 'Table 9B · CDNR/UR Net', sub: `${report.cdnr.length + report.cdnur.length} notes`, value: report.gstr1Totals.cdnrNetTaxable, color: THEME.rust },
+    { label: 'Table 8 · Nil / Exempt', sub: 'Zero-rated / exempt', value: report.gstr1Totals.exemptTaxable, color: THEME.plum },
+  ];
+  const maxAbsBucket = Math.max(1, ...g1Buckets.map((b) => Math.abs(b.value)));
+  const barStartX = 278;
+  const barMaxW = leftW - 332;
+  let rowY = bodyY + 92;
+
+  g1Buckets.forEach((b) => {
+    ctx.save();
+    ctx.fillStyle = THEME.ink;
+    ctx.font = `700 13.5px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(b.label, 68, rowY + 18);
+    ctx.fillStyle = THEME.muted;
+    ctx.font = `500 11.5px ${FONT_SANS}`;
+    ctx.fillText(b.sub, 68, rowY + 36);
+
+    // Track
+    roundRectPath(ctx, barStartX, rowY + 10, barMaxW, 24, 6);
+    ctx.fillStyle = '#EFE5DC';
+    ctx.fill();
+
+    // Fill
+    const w = Math.max(0, (Math.abs(b.value) / maxAbsBucket) * barMaxW);
+    if (w > 2) {
+      roundRectPath(ctx, barStartX, rowY + 10, w, 24, 6);
+      ctx.fillStyle = b.value < 0 ? THEME.rust : b.color;
+      ctx.fill();
+    }
+
+    ctx.fillStyle = b.value < 0 ? THEME.rust : THEME.ink;
+    ctx.font = `700 13px ${FONT_SANS}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(formatINR(b.value, false), 42 + leftW - 28, rowY + 27);
+    ctx.restore();
+    rowY += 68;
+  });
+
+  // Mini HSN / Table 12 summary box inside left panel
+  const hsnBoxY = bodyY + 448;
+  drawCard(ctx, 64, hsnBoxY, leftW - 44, 240, { fill: THEME.white, border: THEME.creamBorder, radius: 14, shadow: false });
+  ctx.save();
+  ctx.fillStyle = THEME.espressoDark;
+  ctx.font = `700 14.5px ${FONT_SANS}`;
+  ctx.textAlign = 'left';
+  ctx.fillText(`Table 12 · Top HSN Summary (${report.hsnSummary.length} total HSN codes)`, 82, hsnBoxY + 28);
+
+  const hsnHeaderY = hsnBoxY + 52;
+  ctx.fillStyle = THEME.muted;
+  ctx.font = `600 11px ${FONT_SANS}`;
+  ctx.fillText('HSN', 82, hsnHeaderY);
+  ctx.textAlign = 'right';
+  ctx.fillText('GST %', 260, hsnHeaderY);
+  ctx.fillText('Net Qty', 355, hsnHeaderY);
+  ctx.fillText('Taxable', 510, hsnHeaderY);
+  ctx.fillText('Total Tax', 662, hsnHeaderY);
+
+  ctx.strokeStyle = THEME.creamBorder;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(82, hsnHeaderY + 8);
+  ctx.lineTo(662, hsnHeaderY + 8);
+  ctx.stroke();
+
+  const topHsn = report.hsnSummary.slice(0, 5);
+  let hy = hsnHeaderY + 30;
+  if (topHsn.length === 0) {
+    ctx.fillStyle = THEME.muted;
+    ctx.textAlign = 'left';
+    ctx.font = `500 12px ${FONT_SANS}`;
+    ctx.fillText('No HSN rows in selected period.', 82, hy + 12);
+  } else {
+    topHsn.forEach((h) => {
+      ctx.fillStyle = THEME.ink;
+      ctx.textAlign = 'left';
+      ctx.font = `600 12px ${FONT_SANS}`;
+      ctx.fillText(h.hsn.slice(0, 12), 82, hy);
+      ctx.textAlign = 'right';
+      ctx.font = `500 12px ${FONT_SANS}`;
+      ctx.fillText(`${h.gstRate}%`, 260, hy);
+      ctx.fillText(formatNumber(h.netQty), 355, hy);
+      ctx.fillText(formatINR(h.taxableValue, false), 510, hy);
+      ctx.fillText(formatINR(h.igst + h.cgst + h.sgst, false), 662, hy);
+      hy += 31;
+    });
+  }
+  ctx.restore();
+
+  // RIGHT CARD: GSTR-3B Tax Head Bridge + Table 14 ECO Summary
+  drawCard(ctx, rightX, bodyY, rightW, bodyH, { fill: THEME.creamSoft, border: THEME.creamBorder, radius: 22 });
+  drawCardTitle(ctx, 'GSTR-3B Tax Liability vs ITC Bridge', rightX + rightW / 2, bodyY + 38, THEME.espressoDark, 20);
+
+  const tblX = rightX + 26;
+  const tblW = rightW - 52;
+  const tblY = bodyY + 74;
+  drawCard(ctx, tblX, tblY, tblW, 290, { fill: THEME.white, border: THEME.creamBorder, radius: 14, shadow: false });
+
+  ctx.save();
+  const cols = [
+    { label: 'Tax Head', x: tblX + 20, align: 'left' as CanvasTextAlign },
+    { label: 'Output (3.1)', x: tblX + 245, align: 'right' as CanvasTextAlign },
+    { label: 'Input ITC (4)', x: tblX + 405, align: 'right' as CanvasTextAlign },
+    { label: 'Net (6.1)', x: tblX + 575, align: 'right' as CanvasTextAlign },
+    { label: 'Position', x: tblX + tblW - 22, align: 'right' as CanvasTextAlign },
+  ];
+
+  // Table header band
+  roundRectPath(ctx, tblX + 8, tblY + 10, tblW - 16, 36, 8);
+  ctx.fillStyle = THEME.cream;
+  ctx.fill();
+
+  ctx.fillStyle = THEME.espressoDark;
+  ctx.font = `700 12px ${FONT_SANS}`;
+  cols.forEach((c) => {
+    ctx.textAlign = c.align;
+    ctx.fillText(c.label, c.x, tblY + 33);
+  });
+
+  const taxRows = [
+    { name: 'IGST', out: report.table31OutwardTaxable.igst, itc: report.table4Itc.igst, net: net61.igst },
+    { name: 'CGST', out: report.table31OutwardTaxable.cgst, itc: report.table4Itc.cgst, net: net61.cgst },
+    { name: 'SGST', out: report.table31OutwardTaxable.sgst, itc: report.table4Itc.sgst, net: net61.sgst },
+    {
+      name: 'Total Tax',
+      out: report.table31OutwardTaxable.totalTax,
+      itc: report.table4Itc.totalTax,
+      net: net61.netPayableTotal,
+      bold: true,
+    },
+  ];
+
+  let ty = tblY + 84;
+  taxRows.forEach((tr) => {
+    if (tr.bold) {
+      ctx.fillStyle = '#EEF6F0';
+      roundRectPath(ctx, tblX + 8, ty - 26, tblW - 16, 44, 8);
+      ctx.fill();
+    }
+    ctx.fillStyle = THEME.ink;
+    ctx.font = `${tr.bold ? '800' : '600'} 13.5px ${FONT_SANS}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(tr.name, cols[0].x, ty);
+
+    ctx.textAlign = 'right';
+    ctx.fillText(formatINR(tr.out, false), cols[1].x, ty);
+    ctx.fillStyle = THEME.teal;
+    ctx.fillText(formatINR(tr.itc, false), cols[2].x, ty);
+    ctx.fillStyle = tr.net >= 0 ? THEME.rust : THEME.forest;
+    ctx.fillText(formatINR(Math.abs(tr.net), false), cols[3].x, ty);
+    ctx.font = `700 11.5px ${FONT_SANS}`;
+    ctx.fillText(tr.net >= 0 ? 'Payable' : 'ITC Credit', cols[4].x, ty);
+    ty += tr.bold ? 52 : 50;
+  });
+  ctx.restore();
+
+  // Table 14: ECO Section 52 card inside right panel
+  const ecoBoxY = bodyY + 388;
+  drawCard(ctx, tblX, ecoBoxY, tblW, 300, { fill: THEME.white, border: THEME.creamBorder, radius: 14, shadow: false });
+  ctx.save();
+  ctx.fillStyle = THEME.espressoDark;
+  ctx.font = `700 14.5px ${FONT_SANS}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('Table 14 · E-Commerce Operators (Sec 52 TCS)', tblX + 18, ecoBoxY + 30);
+
+  ctx.fillStyle = THEME.muted;
+  ctx.font = `600 11px ${FONT_SANS}`;
+  ctx.fillText('ECO Platform', tblX + 18, ecoBoxY + 56);
+  ctx.textAlign = 'right';
+  ctx.fillText('Gross', tblX + 310, ecoBoxY + 56);
+  ctx.fillText('Returns', tblX + 435, ecoBoxY + 56);
+  ctx.fillText('Net Taxable', tblX + 575, ecoBoxY + 56);
+  ctx.fillText('TCS Rec.', tblX + tblW - 18, ecoBoxY + 56);
+
+  ctx.strokeStyle = THEME.creamBorder;
+  ctx.beginPath();
+  ctx.moveTo(tblX + 18, ecoBoxY + 64);
+  ctx.lineTo(tblX + tblW - 18, ecoBoxY + 64);
+  ctx.stroke();
+
+  let ey = ecoBoxY + 90;
+  const topEcos = report.ecoSec52.slice(0, 5);
+  if (topEcos.length === 0) {
+    ctx.fillStyle = THEME.muted;
+    ctx.textAlign = 'left';
+    ctx.font = `500 12.5px ${FONT_SANS}`;
+    ctx.fillText('No taxable ECO sales in selected period (B2B, Direct & exempt = ₹0 TCS).', tblX + 18, ey + 14);
+  } else {
+    topEcos.forEach((eco) => {
+      ctx.fillStyle = THEME.ink;
+      ctx.textAlign = 'left';
+      ctx.font = `600 12.5px ${FONT_SANS}`;
+      ctx.fillText(eco.eco.slice(0, 18), tblX + 18, ey);
+      ctx.textAlign = 'right';
+      ctx.font = `500 12px ${FONT_SANS}`;
+      ctx.fillText(formatINR(eco.grossTaxable, false), tblX + 310, ey);
+      ctx.fillStyle = THEME.rust;
+      ctx.fillText(formatINR(eco.returnTaxable, false), tblX + 435, ey);
+      ctx.fillStyle = THEME.forest;
+      ctx.font = `600 12px ${FONT_SANS}`;
+      ctx.fillText(formatINR(eco.netTaxable, false), tblX + 575, ey);
+      ctx.fillStyle = THEME.gold;
+      ctx.fillText(formatINR(eco.tcsAmount, false), tblX + tblW - 18, ey);
+      ey += 36;
+    });
+  }
+  ctx.restore();
+
+  if (opts.includeTakeaways) {
+    drawQuickTakeawayStrip(ctx, 42, 1002, SLIDE_W - 84, 72, [
+      `Output GST: ${formatINR(report.table31OutwardTaxable.totalTax, false)} · ITC Used (88A): ${formatINR(fs.itcUtilized.total, false)} · TCS Applied: ${formatINR(fs.tcsApplied.total, false)}.`,
+      isPayable
+        ? `Final Net Cash Payable (PMT-06 Challan): ${formatINR(cashPayable, false)} after deducting ECL balance (${formatINR(fs.eclCashApplied.total, false)}).`
+        : `Zero cash challan payable · Surplus ITC carried forward: ${formatINR(fs.closingCreditLedger.total, false)}.`,
+      `GSTR-2B purchases: ${report.table4Itc.gstr2bInvoices} inv. · Other charges excluded · ECO TCS on taxable ECO supplies only.`,
+    ]);
+  }
+
+  drawSlideFooter(ctx, company, periodLabel, pageNum, totalPages, isDemoIncluded, buildFooterExtra(input));
+  return canvas.toDataURL('image/jpeg', 0.92);
 }
 
 // ========================================================
@@ -2404,12 +3083,14 @@ export async function renderExecutiveSlides(input: PdfReportInput): Promise<stri
     else if (id === 'vs_fy_avg') images.push(drawSlideVsFyAvg(input, pageNum, total));
     else if (id === 'india_map') images.push(drawSlideIndiaMap(input, pageNum, total));
     else if (id === 'trends_waterfall') images.push(drawSlideTrendsWaterfall(input, pageNum, total));
+    else if (id === 'channel_eco') images.push(drawSlideChannelEco(input, pageNum, total));
     else if (id === 'regional_zones') images.push(drawSlideRegionalZones(input, pageNum, total));
     else if (id === 'weekday_velocity') images.push(drawSlideWeekdayVelocity(input, pageNum, total));
     else if (id === 'hsn_gst') images.push(drawSlideHsnGst(input, pageNum, total));
     else if (id === 'product_leaders') images.push(drawSlideProductLeaders(input, pageNum, total));
     else if (id === 'returns_risk') images.push(drawSlideReturnsRisk(input, pageNum, total));
     else if (id === 'insights_health') images.push(drawSlideInsightsHealth(input, pageNum, total));
+    else if (id === 'gst_returns') images.push(drawSlideGstReturns(input, pageNum, total));
   }
   return images;
 }

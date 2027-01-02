@@ -4,15 +4,19 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   Line,
   LineChart,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowUpDown, Calendar, X } from 'lucide-react';
-import type { ContributorRow, SalesRecord, TimeSeriesPoint } from '../types/sales';
+import { ArrowUpDown, Calendar, Store, X } from 'lucide-react';
+import type { ContributorRow, SalesRecord, TcsConfig, TimeSeriesPoint } from '../types/sales';
+import { DEFAULT_TCS_CONFIG, computeNetTcs, isTcsEligibleSale } from '../lib/calculationEngine';
 import { formatINR, formatNumber, formatPercent, formatShortDate, getMonthLabel } from '../lib/format';
 import { IndiaSalesMap } from './IndiaSalesMap';
 import {
@@ -212,6 +216,56 @@ export const StateAnalysisView: React.FC<{
 
       {/* Regional Zone Performance Infographic */}
       <RegionalZoneChart states={states} />
+    </div>
+  );
+};
+
+// ========================================================
+// MERGED PRODUCTS & HSN INTELLIGENCE
+// ========================================================
+export const ProductHsnAnalysisView: React.FC<{
+  hsns: ContributorRow[];
+  products: ContributorRow[];
+  onDrillDown: (type: 'hsn' | 'product', value: string) => void;
+}> = ({ hsns, products, onDrillDown }) => {
+  const [mode, setMode] = useState<'hsn' | 'product'>('hsn');
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-xl font-bold text-[#421F15]">Products &amp; HSN Intelligence</h2>
+          <p className="text-xs text-[#6E5A51] mt-0.5">
+            Unified view of HSN tax codes and product performance — switch between HSN summary and SKU-level drilldown.
+          </p>
+        </div>
+        <div className="inline-flex items-center p-1 bg-[#F5ECE5] border border-[#E5D5C8] rounded-xl shadow-sm">
+          <button
+            type="button"
+            onClick={() => setMode('hsn')}
+            className={`px-3.5 py-1.5 text-xs rounded-lg font-semibold transition-colors ${
+              mode === 'hsn' ? 'bg-[#1B4332] text-white shadow-sm' : 'text-[#59443B] hover:bg-[#EFE4D9]'
+            }`}
+          >
+            By HSN Code ({hsns.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('product')}
+            className={`px-3.5 py-1.5 text-xs rounded-lg font-semibold transition-colors ${
+              mode === 'product' ? 'bg-[#1B4332] text-white shadow-sm' : 'text-[#59443B] hover:bg-[#EFE4D9]'
+            }`}
+          >
+            By Product / SKU ({products.length})
+          </button>
+        </div>
+      </div>
+
+      {mode === 'hsn' ? (
+        <HsnAnalysisView hsns={hsns} onDrillDown={(t, v) => onDrillDown(t, v)} />
+      ) : (
+        <ProductAnalysisView products={products} onDrillDown={(t, v) => onDrillDown(t, v)} />
+      )}
     </div>
   );
 };
@@ -621,6 +675,374 @@ export const TimeAnalysisView: React.FC<{
           </div>
         </div>
       )}
+    </div>
+  );
+};
+
+// ========================================================
+// CHANNELS, SALES TYPE & ECO ANALYSIS
+// ========================================================
+export const ChannelEcoAnalysisView: React.FC<{
+  salesTypes: ContributorRow[];
+  ecos: ContributorRow[];
+  sales: SalesRecord[];
+  returns: SalesRecord[];
+  tcsConfig?: TcsConfig;
+  onDrillDown: (type: 'salesType' | 'eco', value: string) => void;
+}> = ({ salesTypes, ecos, sales, returns, tcsConfig = DEFAULT_TCS_CONFIG, onDrillDown }) => {
+  const [chartMetric, setChartMetric] = useState<'netInvoice' | 'grossInvoice' | 'returnInvoice'>('netInvoice');
+
+  const totalNet = useMemo(
+    () => salesTypes.reduce((sum, r) => sum + r.netInvoice, 0),
+    [salesTypes]
+  );
+
+  // Build Sales Type × ECO cross-tab matrix
+  const matrixRows = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        salesType: string;
+        eco: string;
+        grossInvoice: number;
+        returnInvoice: number;
+        netInvoice: number;
+        netTaxable: number;
+        tcsEligibleNetTaxable: number;
+        netOtherCharges: number;
+        netQty: number;
+        invSet: Set<string>;
+        retSet: Set<string>;
+      }
+    >();
+
+    const ensure = (sType: string, eco: string) => {
+      const k = `${sType}|||${eco}`;
+      let cur = map.get(k);
+      if (!cur) {
+        cur = {
+          salesType: sType,
+          eco,
+          grossInvoice: 0,
+          returnInvoice: 0,
+          netInvoice: 0,
+          netTaxable: 0,
+          tcsEligibleNetTaxable: 0,
+          netOtherCharges: 0,
+          netQty: 0,
+          invSet: new Set(),
+          retSet: new Set(),
+        };
+        map.set(k, cur);
+      }
+      return cur;
+    };
+
+    for (const s of sales) {
+      const cur = ensure(s.salesType || 'Unspecified', s.eco || 'Direct');
+      cur.grossInvoice += s.totalInvoiceValue;
+      cur.netInvoice += s.totalInvoiceValue;
+      cur.netTaxable += s.taxableValue;
+      if (isTcsEligibleSale(s)) cur.tcsEligibleNetTaxable += s.taxableValue;
+      cur.netOtherCharges += s.otherCharges ?? 0;
+      cur.netQty += s.quantity;
+      if (s.invoiceNumber) cur.invSet.add(s.invoiceNumber.toUpperCase());
+    }
+    for (const r of returns) {
+      const cur = ensure(r.salesType || 'Unspecified', r.eco || 'Direct');
+      cur.returnInvoice += r.totalInvoiceValue;
+      cur.netInvoice -= r.totalInvoiceValue;
+      cur.netTaxable -= r.taxableValue;
+      if (isTcsEligibleSale(r)) cur.tcsEligibleNetTaxable -= r.taxableValue;
+      cur.netOtherCharges -= r.otherCharges ?? 0;
+      cur.netQty -= r.quantity;
+      if (r.invoiceNumber) cur.retSet.add(r.invoiceNumber.toUpperCase());
+    }
+
+    const rateFrac = tcsConfig.autoCalculateTcs && tcsConfig.tcsRate > 0 ? Math.max(0, tcsConfig.tcsRate) / 100 : 0;
+
+    return Array.from(map.values())
+      .map((row) => ({
+        ...row,
+        sharePct: totalNet > 0 ? (row.netInvoice / totalNet) * 100 : 0,
+        returnPct: row.grossInvoice > 0 ? (row.returnInvoice / row.grossInvoice) * 100 : 0,
+        orders: row.invSet.size,
+        returnsCount: row.retSet.size,
+        tcsEstimate: rateFrac > 0 && row.tcsEligibleNetTaxable > 0 ? row.tcsEligibleNetTaxable * rateFrac : 0,
+      }))
+      .sort((a, b) => b.netInvoice - a.netInvoice);
+  }, [sales, returns, totalNet, tcsConfig]);
+
+  const totalTcsStats = useMemo(() => computeNetTcs(sales, returns, tcsConfig), [sales, returns, tcsConfig]);
+  const directEcoRow = ecos.find((e) => e.label.toLowerCase() === 'direct');
+  const ecomSharePct = totalNet > 0
+    ? ((totalNet - (directEcoRow?.netInvoice ?? 0)) / totalNet) * 100
+    : 0;
+
+  const pieData = salesTypes
+    .filter((r) => r.netInvoice > 0)
+    .map((r) => ({ name: r.label, value: Math.round(r.netInvoice) }));
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <Store className="w-5 h-5 text-[#1B4332]" />
+            <h2 className="font-display text-xl font-semibold text-slate-900">Channels, Sales Type &amp; ECO Analysis</h2>
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Compare Direct B2B, Direct B2C, and E-commerce B2C alongside marketplace operators (Meesho, Amazon, Flipkart, Direct).
+          </p>
+        </div>
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+          {([
+            ['netInvoice', 'Net Sales'],
+            ['grossInvoice', 'Gross Sales'],
+            ['returnInvoice', 'Returns'],
+          ] as const).map(([k, lbl]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setChartMetric(k)}
+              className={`px-2.5 py-1 text-xs font-medium rounded ${chartMetric === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Top Sales Type Flash Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {salesTypes.slice(0, 3).map((st, idx) => {
+          const share = totalNet > 0 ? (st.netInvoice / totalNet) * 100 : 0;
+          const accent = idx === 0 ? '#1B4332' : idx === 1 ? '#5C2E21' : '#C48A3A';
+          return (
+            <button
+              key={st.key}
+              type="button"
+              onClick={() => onDrillDown('salesType', st.key)}
+              className="text-left bg-[#F5ECE5] border border-[#E5D5C8] hover:border-[#1B4332]/50 shadow-[0_4px_14px_rgba(42,24,16,0.05)] rounded-xl p-4 transition-all"
+              style={{ borderTopWidth: 3, borderTopColor: accent }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#421F15] truncate">{st.label}</span>
+                <span className="font-mono text-[11px] font-semibold text-[#1B4332]">{formatPercent(share, false, 1)}</span>
+              </div>
+              <div className="font-mono text-xl font-bold text-[#241814] tabular-nums mt-1.5">
+                {formatINR(st.netInvoice, true)}
+              </div>
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#6E5A51] tabular-nums">
+                <span>Ret: <strong className={st.periodReturnPct >= 14 ? 'text-[#8E3B2E]' : 'text-[#241814]'}>{formatPercent(st.periodReturnPct, false, 1)}</strong></span>
+                <span className={st.growthPct === null ? 'text-[#755E53]' : st.growthPct >= 0 ? 'text-[#1B4332] font-semibold' : 'text-[#8E3B2E] font-semibold'}>
+                  {st.growthPct === null ? '—' : formatPercent(st.growthPct, true, 1)}
+                </span>
+              </div>
+              <div className="text-[10.5px] text-[#6E5A51] mt-1 tabular-nums">
+                {formatNumber(st.invoiceCount)} orders · {formatNumber(st.netQty)} net units
+              </div>
+            </button>
+          );
+        })}
+
+        {/* Channel Mix & Meesho TCS Summary Tile */}
+        <div className="bg-[#1B4332] text-white rounded-xl p-4 shadow-[0_4px_14px_rgba(27,67,50,0.22)] flex flex-col justify-between">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[#BFE0D0]">ECO Share vs Direct</div>
+            <div className="font-mono text-xl font-bold tabular-nums mt-1">{formatPercent(ecomSharePct, false, 1)} Online ECO</div>
+            <div className="text-[11px] text-[#E3EFE9] mt-0.5 tabular-nums">
+              {formatPercent(Math.max(0, 100 - ecomSharePct), false, 1)} Direct ({formatINR(directEcoRow?.netInvoice ?? 0, true)})
+            </div>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-white/15 flex items-center justify-between text-[11px]">
+            <span className="text-[#BFE0D0]">
+              {tcsConfig.autoCalculateTcs ? `ECO TCS (${tcsConfig.tcsRate}%)` : 'ECO TCS (Off)'}
+            </span>
+            <span className="font-mono font-bold text-[#E8C589] tabular-nums">{formatINR(totalTcsStats.tcsValue)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Charts Row: Sales Type Donut + ECO Grouped Bar */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        <div className="xl:col-span-5 bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5 flex flex-col">
+          <div className="mb-2">
+            <h3 className="text-sm font-semibold text-slate-900">Net Sales Share by Sales Type</h3>
+            <p className="text-[11px] text-[#6E5A51]">Direct B2B vs Direct B2C vs E-commerce B2C mix</p>
+          </div>
+          <div className="h-[260px] flex-1">
+            {pieData.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs text-[#6E5A51]">No sales type data in active period.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={pieData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={58}
+                    outerRadius={92}
+                    paddingAngle={3}
+                  >
+                    {pieData.map((entry, idx) => (
+                      <Cell key={entry.name} fill={PALETTE_SERIES[idx % PALETTE_SERIES.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={chartTooltipStyle}
+                    labelStyle={chartTooltipLabelStyle}
+                    itemStyle={chartTooltipItemStyle}
+                    formatter={(val) => formatINR(Number(val))}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 11, color: '#421F15' }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
+        <div className="xl:col-span-7 bg-[#F5ECE5] border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl p-5 flex flex-col">
+          <div className="mb-2">
+            <h3 className="text-sm font-semibold text-slate-900">ECO / Platform Performance</h3>
+            <p className="text-[11px] text-[#6E5A51]">Compare marketplaces (Meesho, Amazon, Flipkart) against Direct sales</p>
+          </div>
+          <div className="h-[260px] flex-1">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={ecos} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E5D5C8" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#421F15' }} />
+                <YAxis tickFormatter={(v) => formatINR(v, true)} tick={{ fontSize: 11, fill: '#6E5A51' }} width={70} />
+                <Tooltip
+                  cursor={chartBarCursor}
+                  contentStyle={chartTooltipStyle}
+                  labelStyle={chartTooltipLabelStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  formatter={(v) => formatINR(Number(v))}
+                />
+                <Legend wrapperStyle={{ fontSize: 11, color: '#421F15' }} />
+                {chartMetric === 'returnInvoice' ? (
+                  <Bar dataKey="returnInvoice" name="Returns" fill={VIZ_COLORS.rose} radius={[4, 4, 0, 0]} />
+                ) : (
+                  <>
+                    <Bar dataKey={chartMetric} name={chartMetric === 'grossInvoice' ? 'Gross Sales' : 'Net Sales'} fill="#1B4332" radius={[4, 4, 0, 0]}>
+                      {ecos.map((e, idx) => (
+                        <Cell key={e.key} fill={PALETTE_SERIES[idx % PALETTE_SERIES.length]} />
+                      ))}
+                    </Bar>
+                    <Bar dataKey="returnInvoice" name="Returns" fill={VIZ_COLORS.rose} radius={[4, 4, 0, 0]} />
+                  </>
+                )}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* ECO Summary Table */}
+      <div className="bg-white border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-900">ECO / Platform Scorecard ({ecos.length})</h3>
+          <span className="text-[11px] text-[#6E5A51]">Click any row to open its transactions</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+              <tr>
+                <th className="py-2.5 px-4 font-medium">ECO / Platform</th>
+                <th className="py-2.5 px-3 font-medium text-right">Orders</th>
+                <th className="py-2.5 px-3 font-medium text-right">Gross Sales</th>
+                <th className="py-2.5 px-3 font-medium text-right">Returns</th>
+                <th className="py-2.5 px-3 font-medium text-right">Net Sales</th>
+                <th className="py-2.5 px-3 font-medium text-right">Net Taxable</th>
+                <th className="py-2.5 px-3 font-medium text-right">Share %</th>
+                <th className="py-2.5 px-3 font-medium text-right">Return %</th>
+                <th className="py-2.5 px-3 font-medium text-right" title="Return % matched to original sales order">Matched Ret %</th>
+                <th className="py-2.5 px-3 font-medium text-right">MoM %</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {ecos.map((e) => (
+                <tr key={e.key} onClick={() => onDrillDown('eco', e.key)} className="hover:bg-slate-50 cursor-pointer">
+                  <td className="py-2.5 px-4">
+                    <div className="font-semibold text-slate-900">{e.label}</div>
+                    <div className="text-[11px] text-[#6E5A51]">{e.subLabel}</div>
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatNumber(e.invoiceCount)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatINR(e.grossInvoice, true)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono text-[#8E3B2E] tabular-nums">{formatINR(e.returnInvoice, true)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono font-semibold text-[#1B4332] tabular-nums">{formatINR(e.netInvoice, true)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatINR(e.netTaxable, true)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatPercent(e.contributionPct, false, 1)}</td>
+                  <td className={`py-2.5 px-3 text-right font-mono tabular-nums ${e.periodReturnPct >= 14 ? 'text-[#8E3B2E] font-semibold' : ''}`}>{formatPercent(e.periodReturnPct, false, 1)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#59443B]">{e.cohortReturnPct !== null ? formatPercent(e.cohortReturnPct, false, 1) : '—'}</td>
+                  <td className={`py-2.5 px-3 text-right font-mono font-medium tabular-nums ${e.growthPct === null ? 'text-[#755E53]' : e.growthPct >= 0 ? 'text-[#1B4332]' : 'text-[#8E3B2E]'}`}>
+                    {formatPercent(e.growthPct, true, 1)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Cross-Tab Matrix: Sales Type × ECO */}
+      <div className="bg-white border border-[#E5D5C8] shadow-[0_6px_18px_rgba(42,24,16,0.06)] rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-900">Sales Type × ECO Breakdown Matrix</h3>
+          <span className="text-[11px] text-[#6E5A51]">
+            {tcsConfig.autoCalculateTcs
+              ? `TCS at ${tcsConfig.tcsRate}% on taxable ECO sales only (excl. B2B, Direct & 0% exempt)`
+              : 'Auto-TCS disabled in Company Master settings'}
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+              <tr>
+                <th className="py-2.5 px-4 font-medium">Sales Type</th>
+                <th className="py-2.5 px-3 font-medium">ECO / Platform</th>
+                <th className="py-2.5 px-3 font-medium text-right">Orders</th>
+                <th className="py-2.5 px-3 font-medium text-right">Net Qty</th>
+                <th className="py-2.5 px-3 font-medium text-right">Gross Sales</th>
+                <th className="py-2.5 px-3 font-medium text-right">Returns</th>
+                <th className="py-2.5 px-3 font-medium text-right">Other Chg.</th>
+                <th className="py-2.5 px-3 font-medium text-right">Net Sales</th>
+                <th className="py-2.5 px-3 font-medium text-right">Share %</th>
+                <th className="py-2.5 px-3 font-medium text-right">Return %</th>
+                <th className="py-2.5 px-3 font-medium text-right">
+                  {tcsConfig.autoCalculateTcs ? `Est. TCS (${tcsConfig.tcsRate}%)` : 'Est. TCS (Off)'}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {matrixRows.map((row) => (
+                <tr
+                  key={`${row.salesType}_${row.eco}`}
+                  onClick={() => onDrillDown('eco', row.eco)}
+                  className="hover:bg-slate-50 cursor-pointer"
+                >
+                  <td className="py-2.5 px-4 font-semibold text-[#421F15]">{row.salesType}</td>
+                  <td className="py-2.5 px-3 font-medium text-slate-800">{row.eco}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatNumber(row.orders)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatNumber(row.netQty)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatINR(row.grossInvoice, true)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono text-[#8E3B2E] tabular-nums">{formatINR(row.returnInvoice, true)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#8A5B1F]">{row.netOtherCharges !== 0 ? formatINR(row.netOtherCharges, true) : '—'}</td>
+                  <td className="py-2.5 px-3 text-right font-mono font-semibold text-[#1B4332] tabular-nums">{formatINR(row.netInvoice, true)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatPercent(row.sharePct, false, 1)}</td>
+                  <td className={`py-2.5 px-3 text-right font-mono tabular-nums ${row.returnPct >= 14 ? 'text-[#8E3B2E] font-semibold' : ''}`}>{formatPercent(row.returnPct, false, 1)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#8A5B1F]">
+                    {row.tcsEstimate > 0 ? formatINR(row.tcsEstimate) : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 };

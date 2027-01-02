@@ -54,12 +54,29 @@ service cloud.firestore {
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['ownerId', 'companyName', 'defaultTaxMode', 'currency', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'ownerId', 'companyName', 'gstin', 'defaultTaxMode', 'logoDataUrl',
+          'ownerId', 'companyName', 'gstin', 'businessState', 'businessStateCode',
+          'defaultFy', 'autoCalculateTcs', 'tcsRate',
+          'defaultSalesType', 'defaultEco', 'activeChannels', 'activeEcos', 'trackedGstRates',
+          'onboardingCompleted',
+          'gstLedgerBalances',
+          'defaultTaxMode', 'logoDataUrl',
           'currency', 'hiddenKpis', 'sectionOrder', 'chartTypes', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
         isValidString(data.companyName, 1, 120) &&
         isOptionalString(data, 'gstin', 20) &&
+        isOptionalString(data, 'businessState', 64) &&
+        isOptionalString(data, 'businessStateCode', 4) &&
+        isOptionalString(data, 'defaultFy', 16) &&
+        (!('autoCalculateTcs' in data) || data.autoCalculateTcs is bool) &&
+        (!('tcsRate' in data) || (data.tcsRate is number && data.tcsRate >= 0 && data.tcsRate <= 28)) &&
+        isOptionalString(data, 'defaultSalesType', 40) &&
+        isOptionalString(data, 'defaultEco', 40) &&
+        isOptionalStringList(data, 'activeChannels', 20) &&
+        isOptionalStringList(data, 'activeEcos', 30) &&
+        (!('trackedGstRates' in data) || (data.trackedGstRates is list && data.trackedGstRates.size() <= 15)) &&
+        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
+        (!('gstLedgerBalances' in data) || (data.gstLedgerBalances is map && data.gstLedgerBalances.size() <= 15)) &&
         data.defaultTaxMode in ['exclusive', 'inclusive'] &&
         isOptionalString(data, 'logoDataUrl', 180000) &&
         data.currency == 'INR' &&
@@ -126,6 +143,18 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidB2bChunk(data, userId) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'rows', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'chunkIndex', 'rows', 'fileName', 'isDemo', 'createdAt']) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 2000 &&
+        data.rows is list && data.rows.size() <= 250 &&
+        (data.rows.size() == 0 || data.rows[0] is map) &&
+        isOptionalString(data, 'fileName', 200) &&
+        (!('isDemo' in data) || data.isDemo is bool) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidSavedView(data, userId) {
       return data.keys().hasAll(['ownerId', 'name', 'filters', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['ownerId', 'name', 'filters', 'hiddenKpis', 'chartTypes', 'createdAt', 'updatedAt']) &&
@@ -152,7 +181,12 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'companyName', 'gstin', 'defaultTaxMode', 'logoDataUrl',
+          'companyName', 'gstin', 'businessState', 'businessStateCode',
+          'defaultFy', 'autoCalculateTcs', 'tcsRate',
+          'defaultSalesType', 'defaultEco', 'activeChannels', 'activeEcos', 'trackedGstRates',
+          'onboardingCompleted',
+          'gstLedgerBalances',
+          'defaultTaxMode', 'logoDataUrl',
           'hiddenKpis', 'sectionOrder', 'chartTypes', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwnerPath(userId);
@@ -230,6 +264,22 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'filters', 'hiddenKpis', 'chartTypes', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(viewId) && isOwnerPath(userId);
+      }
+
+      // Dedicated B2B transactions register chunks (isolated from ECO monthly uploads)
+      match /b2bChunks/{chunkId} {
+        allow get: if isValidId(userId) && isValidId(chunkId) && isOwnerPath(userId);
+        allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(chunkId) && isOwnerPath(userId) &&
+          isValidB2bChunk(incoming(), userId) &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(chunkId) && isOwnerPath(userId) &&
+          isValidB2bChunk(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().chunkIndex == existing().chunkIndex &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['rows', 'fileName', 'isDemo']);
+        allow delete: if isValidId(userId) && isValidId(chunkId) && isOwnerPath(userId);
       }
     }
   }

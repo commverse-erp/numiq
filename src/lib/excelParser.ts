@@ -22,6 +22,8 @@ export const FIELD_META: {
   forKind?: RecordKind | 'both';
   description: string;
 }[] = [
+  { key: 'salesType', label: 'sales_type', required: false, forKind: 'both', description: 'Direct B2B, Direct B2C, or E-commerce B2C' },
+  { key: 'eco', label: 'eco_name', required: false, forKind: 'both', description: 'E-commerce operator (Meesho, Amazon, Flipkart) or Direct' },
   { key: 'subOrderNum', label: 'sub_order_num / Invoice No.', required: true, forKind: 'both', description: 'Unique order or sub-order identifier' },
   { key: 'orderDate', label: 'order_date', required: true, forKind: 'both', description: 'Order date (primary date for Sales)' },
   { key: 'cancelReturnDate', label: 'cancel_return_date', required: false, forKind: 'returns', description: 'Primary analysis date for Sales Returns' },
@@ -30,7 +32,8 @@ export const FIELD_META: {
   { key: 'gstRate', label: 'gst_rate', required: false, forKind: 'both', description: 'GST slab % (e.g. 5, 12, 18)' },
   { key: 'taxableValue', label: 'total_taxable_sale_value', required: false, forKind: 'both', description: 'Signed taxable base value (excl. GST)' },
   { key: 'taxAmount', label: 'tax_amount', required: false, forKind: 'both', description: 'Signed combined GST tax amount' },
-  { key: 'totalInvoiceValue', label: 'total_invoice_value', required: false, forKind: 'both', description: 'Signed gross invoice value (incl. GST)' },
+  { key: 'otherCharges', label: 'other_charges', required: false, forKind: 'both', description: 'Signed freight, insurance, round-off, etc.' },
+  { key: 'totalInvoiceValue', label: 'total_invoice_value', required: false, forKind: 'both', description: 'Signed gross invoice value (taxable + tax + other charges)' },
   { key: 'state', label: 'end_customer_state_new', required: false, forKind: 'both', description: 'Customer state / Place of supply' },
   { key: 'manifestDate', label: 'manifest_date / code', required: false, forKind: 'both', description: 'Optional manifest column from template' },
   { key: 'financialYear', label: 'financial_year', required: false, forKind: 'both', description: 'e.g. 2025-26 or FY 2025-26 (auto-splits multi-year files)' },
@@ -65,6 +68,9 @@ const HEADER_ALIASES: Record<CanonicalField, string[]> = {
   customerName: ['customername', 'partyname', 'buyername', 'customer', 'party', 'accountname', 'clientname', 'recipientname', 'billingname', 'buyer'],
   gstin: ['gstin', 'customergstin', 'partygstin', 'gstno', 'gstnumber', 'buyergstin', 'gstinuin', 'taxid'],
   originalInvoiceRef: ['originalinvoiceno', 'originalinvoicenumber', 'originvno', 'refinvoiceno', 'againstinvoice', 'salesinvoiceno', 'parentinvoice', 'originalbillno', 'refno', 'originalinvoice'],
+  salesType: ['salestype', 'saletype', 'typeofsales', 'typeofsale', 'channeltype', 'b2bb2c', 'businesstype', 'ordertype', 'saleschannel', 'segment', 'supplytype'],
+  eco: ['econame', 'eco', 'ecommerceoperator', 'ecomoperator', 'marketplace', 'platform', 'portal', 'sellingplatform', 'operator', 'channel'],
+  otherCharges: ['othercharges', 'othercharge', 'freight', 'freightcharges', 'freightinsurance', 'shipping', 'shippingcharges', 'insurance', 'roundoff', 'rounding', 'misccharges', 'handlingcharges', 'packingcharges', 'additionalcharges', 'deliverycharges', 'charges'],
 };
 
 export interface ParsedWorkbook {
@@ -98,6 +104,9 @@ export function emptyMapping(): ColumnMapping {
     customerName: '',
     gstin: '',
     originalInvoiceRef: '',
+    salesType: '',
+    eco: '',
+    otherCharges: '',
   };
 }
 
@@ -199,6 +208,8 @@ export function autoDetectColumnMapping(headers: string[]): ColumnMapping {
         if (field === 'state' && h.key.includes('gst')) return false;
         if (field === 'subOrderNum' && (h.key.includes('orig') || h.key.includes('date') || h.key.includes('value') || h.key.includes('amount'))) return false;
         if (field === 'monthNumber' && h.key.includes('year')) return false;
+        if (field === 'eco' && alias.length < 4 && h.key !== 'eco') return false;
+        if (field === 'salesType' && (h.key.includes('total') || h.key.includes('taxable') || h.key.includes('value') || h.key.includes('amount'))) return false;
         return h.key.includes(alias);
       });
       if (hit) {
@@ -369,6 +380,64 @@ export function resolveAuthoritativePeriod(params: {
   };
 }
 
+function toTitleWords(s: string): string {
+  return s
+    .trim()
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ''))
+    .join(' ');
+}
+
+export function normalizeEco(raw: unknown, salesTypeHint = ''): string {
+  const s = String(raw ?? '').trim();
+  const key = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!key || ['direct', 'none', 'na', 'nil', 'notapplicable', 'self', 'offline', 'noeco'].includes(key)) {
+    return 'Direct';
+  }
+  if (key.includes('meesho')) return 'Meesho';
+  if (key.includes('amazon')) return 'Amazon';
+  if (key.includes('flipkart')) return 'Flipkart';
+  if (key.includes('myntra')) return 'Myntra';
+  if (key.includes('ajio')) return 'Ajio';
+  if (key.includes('nykaa')) return 'Nykaa';
+  if (key.includes('snapdeal')) return 'Snapdeal';
+  if (key.includes('jiomart')) return 'JioMart';
+  if (key.includes('shopify')) return 'Shopify';
+  if (salesTypeHint.toLowerCase().startsWith('direct') && !key) return 'Direct';
+  return toTitleWords(s);
+}
+
+export function normalizeSalesType(raw: unknown, ecoHint = ''): string {
+  const s = String(raw ?? '').trim();
+  const key = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!key) {
+    if (ecoHint && ecoHint !== 'Direct') return 'E-commerce B2C';
+    return 'Direct B2C';
+  }
+  if (key === 'directb2b' || key === 'b2b' || key === 'b2bdirect' || (key.includes('direct') && key.includes('b2b')) || key === 'wholesale') {
+    return 'Direct B2B';
+  }
+  if (key === 'directb2c' || key === 'b2cdirect' || (key.includes('direct') && key.includes('b2c')) || key === 'offlineb2c' || key === 'retail') {
+    return 'Direct B2C';
+  }
+  if (
+    key === 'ecommerceb2c' ||
+    key === 'ecomb2c' ||
+    key === 'b2cecom' ||
+    key === 'b2cecommerce' ||
+    key === 'onlineb2c' ||
+    key.includes('marketplace') ||
+    (key.includes('ecom') && key.includes('b2c')) ||
+    key === 'b2c'
+  ) {
+    if (key === 'b2c' && (!ecoHint || ecoHint === 'Direct')) return 'Direct B2C';
+    return 'E-commerce B2C';
+  }
+  if (key.includes('ecom') && key.includes('b2b')) return 'E-commerce B2B';
+  return toTitleWords(s);
+}
+
 function makeRecordId(monthKey: string, kind: RecordKind, rowNum: number, inv: string, hsn: string): string {
   const clean = `${inv}_${hsn}`.replace(/[^a-zA-Z0-9]/g, '').slice(0, 18);
   return `${monthKey}_${kind[0]}_${rowNum}_${clean || 'row'}`;
@@ -501,6 +570,11 @@ export function normalizeUploadedSheet(params: {
     const customerName = String(getCell(row, 'customerName') ?? '').trim() || 'End Customer';
     const rawState = String(getCell(row, 'state') ?? '').trim();
     const gstin = String(getCell(row, 'gstin') ?? '').trim().toUpperCase();
+    const rawSalesType = getCell(row, 'salesType');
+    const rawEco = getCell(row, 'eco');
+    const preliminaryEco = String(rawEco ?? '').trim() ? normalizeEco(rawEco) : '';
+    const salesType = normalizeSalesType(rawSalesType, preliminaryEco);
+    const eco = String(rawEco ?? '').trim() ? normalizeEco(rawEco, salesType) : 'Direct';
     const hsnCode = String(getCell(row, 'hsnCode') ?? '').trim().replace(/\.0$/, '');
     const rawProduct = String(getCell(row, 'productDescription') ?? '').trim();
     const productDescription = rawProduct || (hsnCode ? `HSN ${hsnCode}` : 'Unspecified Item');
@@ -567,9 +641,10 @@ export function normalizeUploadedSheet(params: {
     let cgst = parseNumber(getCell(row, 'cgst'));
     let sgst = parseNumber(getCell(row, 'sgst'));
     let igst = parseNumber(getCell(row, 'igst'));
+    const otherCharges = parseNumber(getCell(row, 'otherCharges'));
     let total = parseNumber(getCell(row, 'totalInvoiceValue'));
 
-    if (qty === 0 && taxable === 0 && total === 0 && explicitTaxAmount === 0 && cgst === 0 && sgst === 0 && igst === 0) {
+    if (qty === 0 && taxable === 0 && total === 0 && explicitTaxAmount === 0 && cgst === 0 && sgst === 0 && igst === 0 && otherCharges === 0) {
       skippedRows++;
       continue;
     }
@@ -626,10 +701,11 @@ export function normalizeUploadedSheet(params: {
       }
     } else if (total !== 0) {
       if (gstAmount !== 0) {
-        taxable = round2(total - gstAmount);
+        taxable = round2(total - gstAmount - otherCharges);
       } else if (gstRate > 0) {
-        taxable = round2(total / (1 + gstRate / 100));
-        gstAmount = round2(total - taxable);
+        const netOfOther = total - otherCharges;
+        taxable = round2(netOfOther / (1 + gstRate / 100));
+        gstAmount = round2(netOfOther - taxable);
         if (sellerStateCode && stateCode && sellerStateCode === stateCode) {
           cgst = round2(gstAmount / 2);
           sgst = round2(gstAmount - cgst);
@@ -637,15 +713,16 @@ export function normalizeUploadedSheet(params: {
           igst = gstAmount;
         }
       } else {
-        taxable = total;
+        taxable = round2(total - otherCharges);
       }
     }
 
-    const computedTotal = mapping.totalInvoiceValue !== '' && total !== 0 && Math.abs(total - (taxable + gstAmount)) <= 2.5
+    const expectedTotal = round2(taxable + gstAmount + otherCharges);
+    const computedTotal = mapping.totalInvoiceValue !== '' && total !== 0 && Math.abs(total - expectedTotal) <= 2.5
       ? round2(total)
-      : round2(taxable + gstAmount);
+      : expectedTotal;
 
-    if (mapping.totalInvoiceValue !== '' && total !== 0 && Math.abs(total - round2(taxable + gstAmount)) > 2.5) {
+    if (mapping.totalInvoiceValue !== '' && total !== 0 && Math.abs(total - expectedTotal) > 2.5) {
       gstMismatchCount++;
       hasWarning = true;
       issues.push({
@@ -653,7 +730,7 @@ export function normalizeUploadedSheet(params: {
         severity: 'warning',
         code: 'GST_MISMATCH',
         field: 'totalInvoiceValue',
-        message: `Uploaded total (${round2(total)}) differs from taxable + tax (${round2(taxable + gstAmount)}). Using signed algebraic total.`,
+        message: `Uploaded total (${round2(total)}) differs from taxable + tax + other charges (${expectedTotal}). Using signed algebraic total.`,
       });
     }
 
@@ -725,6 +802,8 @@ export function normalizeUploadedSheet(params: {
       state: stateName,
       stateCode,
       gstin,
+      salesType,
+      eco,
       hsnCode,
       productDescription,
       quantity: round2(qty),
@@ -734,6 +813,7 @@ export function normalizeUploadedSheet(params: {
       sgst: round2(sgst),
       igst: round2(igst),
       gstAmount: round2(gstAmount),
+      otherCharges: round2(otherCharges),
       totalInvoiceValue: computedTotal,
       taxModeApplied: taxMode,
       isNegativeSource,
@@ -949,6 +1029,8 @@ export function groupNormalizedByMonth(params: {
 
 export function exportRecordsToExcel(records: SalesRecord[], filename: string, format: 'xlsx' | 'csv' = 'xlsx'): void {
   const rows = records.map((r) => ({
+    sales_type: r.salesType || 'Unspecified',
+    eco_name: r.eco || 'Direct',
     Type: r.kind === 'sales' ? 'Sale' : 'Sales Return',
     sub_order_num: r.invoiceNumber,
     effective_date: r.date,
@@ -959,7 +1041,7 @@ export function exportRecordsToExcel(records: SalesRecord[], filename: string, f
     gst_rate: r.gstRate,
     total_taxable_sale_value: r.taxableValue,
     tax_amount: r.gstAmount,
-    total_invoice_value: r.totalInvoiceValue,
+    total_invoice_value: round2(r.taxableValue + r.gstAmount),
     end_customer_state_new: r.state,
     manifest_date: r.manifestDate || '',
     financial_year: r.financialYear,
@@ -995,6 +1077,8 @@ export function downloadSampleTemplate(kind: RecordKind): void {
     kind === 'sales'
       ? [
           {
+            sales_type: 'E-commerce B2C',
+            eco_name: 'Meesho',
             sub_order_num: 'SO-202509-001_1',
             order_date: '2025-08-29',
             hsn_code: '6204',
@@ -1009,6 +1093,8 @@ export function downloadSampleTemplate(kind: RecordKind): void {
             month_number: 9,
           },
           {
+            sales_type: 'E-commerce B2C',
+            eco_name: 'Amazon',
             sub_order_num: 'SO-202509-002_1',
             order_date: '2025-09-10',
             hsn_code: '6109',
@@ -1023,6 +1109,40 @@ export function downloadSampleTemplate(kind: RecordKind): void {
             month_number: 9,
           },
           {
+            sales_type: 'E-commerce B2C',
+            eco_name: 'Flipkart',
+            sub_order_num: 'SO-202509-003_1',
+            order_date: '2025-09-12',
+            hsn_code: '6205',
+            quantity: 2,
+            gst_rate: 12,
+            total_taxable_sale_value: 2000,
+            tax_amount: 240,
+            total_invoice_value: 2240,
+            end_customer_state_new: 'Gujarat',
+            manifest_date: '2025-09-12',
+            financial_year: '2025-26',
+            month_number: 9,
+          },
+          {
+            sales_type: 'Direct B2C',
+            eco_name: 'Direct',
+            sub_order_num: 'INV-D2C-202509-001',
+            order_date: '2025-09-14',
+            hsn_code: '4202',
+            quantity: 1,
+            gst_rate: 18,
+            total_taxable_sale_value: 1500,
+            tax_amount: 270,
+            total_invoice_value: 1770,
+            end_customer_state_new: 'Delhi',
+            manifest_date: '2025-09-14',
+            financial_year: '2025-26',
+            month_number: 9,
+          },
+          {
+            sales_type: 'E-commerce B2C',
+            eco_name: 'Meesho',
             sub_order_num: 'SO-202509-001_ADJ',
             order_date: '2025-09-15',
             hsn_code: '6204',
@@ -1039,6 +1159,8 @@ export function downloadSampleTemplate(kind: RecordKind): void {
         ]
       : [
           {
+            sales_type: 'E-commerce B2C',
+            eco_name: 'Amazon',
             sub_order_num: 'SO-202509-002_1',
             order_date: '2025-08-29',
             hsn_code: '6109',
@@ -1054,6 +1176,25 @@ export function downloadSampleTemplate(kind: RecordKind): void {
             month_number: 9,
           },
           {
+            sales_type: 'E-commerce B2C',
+            eco_name: 'Meesho',
+            sub_order_num: 'SO-202509-001_1',
+            order_date: '2025-09-12',
+            hsn_code: '6204',
+            quantity: 1,
+            gst_rate: 12,
+            total_taxable_sale_value: 800,
+            tax_amount: 96,
+            total_invoice_value: 896,
+            end_customer_state_new: 'Maharashtra',
+            cancel_return_date: '2025-09-20',
+            manifest_date: '2025-09-21',
+            financial_year: '2025-26',
+            month_number: 9,
+          },
+          {
+            sales_type: 'E-commerce B2C',
+            eco_name: 'Amazon',
             sub_order_num: 'SO-202509-002_REV',
             order_date: '2025-09-10',
             hsn_code: '6109',
@@ -1072,6 +1213,6 @@ export function downloadSampleTemplate(kind: RecordKind): void {
 
   const ws = XLSX.utils.json_to_sheet(sampleRows);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, kind === 'sales' ? 'Sales_Data' : 'Sales_Returns');
-  XLSX.writeFile(wb, kind === 'sales' ? 'sales_template.xlsx' : 'sales_returns_template.xlsx');
+  XLSX.utils.book_append_sheet(wb, ws, kind === 'sales' ? 'ECO_Sales' : 'ECO_Sales_Returns');
+  XLSX.writeFile(wb, kind === 'sales' ? 'eco_sales_template.xlsx' : 'eco_sales_returns_template.xlsx');
 }

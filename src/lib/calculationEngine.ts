@@ -11,6 +11,7 @@ import type {
   MonthDataset,
   PeriodMetrics,
   SalesRecord,
+  TcsConfig,
   TimeSeriesPoint,
 } from '../types/sales';
 import {
@@ -24,6 +25,57 @@ import {
 import { hasStateGstinMismatch } from './indiaGeo';
 import { STANDARD_GST_RATES } from './excelParser';
 
+export const DEFAULT_TCS_CONFIG: TcsConfig = {
+  autoCalculateTcs: true,
+  tcsRate: 0.5,
+};
+
+/**
+ * GST Section 52 TCS Eligibility:
+ * - NEVER applicable to B2B register or Direct B2B / Direct B2C sales
+ * - ONLY applicable to sales routed through an E-Commerce Operator (ECO)
+ * - ONLY applicable when goods are taxable (GST rate > 0% / non-zero GST amount); EXEMPT goods carry NO TCS
+ */
+export function isTcsEligibleSale(r: SalesRecord): boolean {
+  if (r.sourceRegister === 'b2b') return false;
+  const salesType = (r.salesType || '').trim().toLowerCase();
+  if (salesType === 'direct b2b' || salesType === 'direct b2c') return false;
+  const eco = (r.eco || '').trim().toLowerCase();
+  if (!eco || eco === 'direct' || eco === 'none' || eco === 'n/a' || eco === '-') return false;
+  return Number(r.gstRate || 0) > 0 || Math.abs(Number(r.gstAmount || 0)) > 0.001;
+}
+
+export function computeNetTcs(
+  sales: SalesRecord[],
+  returns: SalesRecord[],
+  config: TcsConfig = DEFAULT_TCS_CONFIG
+): {
+  tcsValue: number;
+  eligibleNetTaxable: number;
+  eligibleSalesTaxable: number;
+  eligibleReturnsTaxable: number;
+} {
+  if (!config.autoCalculateTcs || !(config.tcsRate > 0)) {
+    return { tcsValue: 0, eligibleNetTaxable: 0, eligibleSalesTaxable: 0, eligibleReturnsTaxable: 0 };
+  }
+  let eligibleSalesTaxable = 0;
+  for (const s of sales) {
+    if (isTcsEligibleSale(s)) eligibleSalesTaxable += s.taxableValue;
+  }
+  let eligibleReturnsTaxable = 0;
+  for (const r of returns) {
+    if (isTcsEligibleSale(r)) eligibleReturnsTaxable += r.taxableValue;
+  }
+  const eligibleNetTaxable = round2(eligibleSalesTaxable - eligibleReturnsTaxable);
+  const tcsValue = eligibleNetTaxable > 0 ? round2(eligibleNetTaxable * (Math.max(0, config.tcsRate) / 100)) : 0;
+  return {
+    tcsValue,
+    eligibleNetTaxable,
+    eligibleSalesTaxable: round2(eligibleSalesTaxable),
+    eligibleReturnsTaxable: round2(eligibleReturnsTaxable),
+  };
+}
+
 export const DEFAULT_FILTERS: FilterState = {
   financialYear: 'ALL',
   months: [],
@@ -33,6 +85,9 @@ export const DEFAULT_FILTERS: FilterState = {
   states: [],
   hsnCodes: [],
   products: [],
+  salesTypes: [],
+  ecos: [],
+  registerScope: 'all',
   invoiceSearch: '',
   gstRates: [],
   includeArchived: false,
@@ -63,9 +118,16 @@ export function applyFilters(records: SalesRecord[], filters: FilterState): Sale
     if (filters.states.length > 0 && !filters.states.includes(r.state)) return false;
     if (filters.hsnCodes.length > 0 && !filters.hsnCodes.includes(r.hsnCode || 'MISSING')) return false;
     if (filters.products.length > 0 && !filters.products.includes(r.productDescription)) return false;
+    if ((filters.salesTypes?.length ?? 0) > 0 && !filters.salesTypes.includes(r.salesType || 'Unspecified')) return false;
+    if ((filters.ecos?.length ?? 0) > 0 && !filters.ecos.includes(r.eco || 'Direct')) return false;
+    if (filters.registerScope && filters.registerScope !== 'all') {
+      const isB2b = r.sourceRegister === 'b2b' || (r.sourceRegister === undefined && r.salesType === 'Direct B2B');
+      if (filters.registerScope === 'b2b' && !isB2b) return false;
+      if (filters.registerScope === 'b2c' && isB2b) return false;
+    }
     if (filters.gstRates.length > 0 && !filters.gstRates.includes(Math.round(r.gstRate))) return false;
     if (search) {
-      const hay = `${r.invoiceNumber} ${r.originalInvoiceRef} ${r.customerName} ${r.productDescription} ${r.hsnCode} ${r.gstin}`.toLowerCase();
+      const hay = `${r.invoiceNumber} ${r.originalInvoiceRef} ${r.customerName} ${r.productDescription} ${r.hsnCode} ${r.gstin} ${r.salesType || ''} ${r.eco || ''} ${r.b2bDocType || ''} ${r.b2bTxnType || ''}`.toLowerCase();
       if (!hay.includes(search)) return false;
     }
     return true;
@@ -78,6 +140,8 @@ export function getFilterOptions(allSales: SalesRecord[], allReturns: SalesRecor
   const states = new Set<string>();
   const hsnCodes = new Set<string>();
   const products = new Set<string>();
+  const salesTypes = new Set<string>();
+  const ecos = new Set<string>();
   const gstRates = new Set<number>();
 
   for (const r of combined) {
@@ -85,6 +149,8 @@ export function getFilterOptions(allSales: SalesRecord[], allReturns: SalesRecor
     if (r.state) states.add(r.state);
     hsnCodes.add(r.hsnCode || 'MISSING');
     if (r.productDescription) products.add(r.productDescription);
+    salesTypes.add(r.salesType || 'Unspecified');
+    ecos.add(r.eco || 'Direct');
     gstRates.add(Math.round(r.gstRate));
   }
 
@@ -93,6 +159,8 @@ export function getFilterOptions(allSales: SalesRecord[], allReturns: SalesRecor
     states: Array.from(states).sort(),
     hsnCodes: Array.from(hsnCodes).sort(),
     products: Array.from(products).sort(),
+    salesTypes: Array.from(salesTypes).sort(),
+    ecos: Array.from(ecos).sort(),
     gstRates: Array.from(gstRates).sort((a, b) => a - b),
   };
 }
@@ -113,7 +181,8 @@ export function computePeriodMetrics(
   sales: SalesRecord[],
   returns: SalesRecord[],
   allSalesIndex?: Map<string, SalesRecord[]>,
-  prevNetInvoice?: number | null
+  prevNetInvoice?: number | null,
+  tcsConfig: TcsConfig = DEFAULT_TCS_CONFIG
 ): PeriodMetrics {
   let grossInvoice = 0;
   let grossTaxable = 0;
@@ -122,6 +191,7 @@ export function computePeriodMetrics(
   let grossSgst = 0;
   let grossIgst = 0;
   let grossQty = 0;
+  let grossOtherCharges = 0;
   let salesPositiveValue = 0;
   let salesNegativeValue = 0;
   let salesNegativeCount = 0;
@@ -136,6 +206,7 @@ export function computePeriodMetrics(
     grossSgst += s.sgst;
     grossIgst += s.igst;
     grossQty += s.quantity;
+    grossOtherCharges += s.otherCharges ?? 0;
     if (s.totalInvoiceValue < 0 || s.isNegativeSource) {
       salesNegativeValue += s.totalInvoiceValue;
       salesNegativeCount++;
@@ -153,6 +224,7 @@ export function computePeriodMetrics(
   let returnSgst = 0;
   let returnIgst = 0;
   let returnQty = 0;
+  let returnOtherCharges = 0;
   let returnsPositiveValue = 0;
   let returnsNegativeValue = 0;
   let returnsNegativeCount = 0;
@@ -170,6 +242,7 @@ export function computePeriodMetrics(
     returnSgst += r.sgst;
     returnIgst += r.igst;
     returnQty += r.quantity;
+    returnOtherCharges += r.otherCharges ?? 0;
     if (r.totalInvoiceValue < 0 || r.isNegativeSource) {
       returnsNegativeValue += r.totalInvoiceValue;
       returnsNegativeCount++;
@@ -223,6 +296,8 @@ export function computePeriodMetrics(
     netSalesGrowthPct = round2(((netInvoice - prevNetInvoice) / prevNetInvoice) * 100);
   }
 
+  const tcsStats = computeNetTcs(sales, returns, tcsConfig);
+
   return {
     grossInvoice: round2(grossInvoice),
     grossTaxable: round2(grossTaxable),
@@ -246,6 +321,13 @@ export function computePeriodMetrics(
     netTaxable,
     netGst,
     netQty,
+    grossOtherCharges: round2(grossOtherCharges),
+    returnOtherCharges: round2(returnOtherCharges),
+    netOtherCharges: round2(grossOtherCharges - returnOtherCharges),
+    tcsEligibleNetTaxable: tcsStats.eligibleNetTaxable,
+    tcsValue: tcsStats.tcsValue,
+    tcsRateApplied: tcsConfig.autoCalculateTcs ? Math.max(0, tcsConfig.tcsRate) : 0,
+    tcsEnabled: Boolean(tcsConfig.autoCalculateTcs),
     avgInvoiceValue,
     periodReturnPct,
     cohortReturnPct,
@@ -299,26 +381,38 @@ export function computeCohortReturnsForSales(
 
 export function getPreviousPeriodSlices(
   allMonths: MonthDataset[],
-  filters: FilterState
+  filters: FilterState,
+  extraSales: SalesRecord[] = [],
+  extraReturns: SalesRecord[] = []
 ): {
   prevSales: SalesRecord[];
   prevReturns: SalesRecord[];
   prevLabel: string;
 } {
+  const { sales: baseS, returns: baseR } = flattenDatasets(allMonths, filters.includeArchived);
+  const allS = extraSales.length > 0 ? [...baseS, ...extraSales] : baseS;
+  const allR = extraReturns.length > 0 ? [...baseR, ...extraReturns] : baseR;
+
   const availableKeys = Array.from(
-    new Set(allMonths.filter((m) => filters.includeArchived || !m.archived).map((m) => m.monthKey))
+    new Set([
+      ...allMonths.filter((m) => filters.includeArchived || !m.archived).map((m) => m.monthKey),
+      ...extraSales.map((r) => r.monthKey),
+      ...extraReturns.map((r) => r.monthKey),
+    ])
   ).sort();
   if (availableKeys.length === 0) {
     return { prevSales: [], prevReturns: [], prevLabel: 'No prior data' };
   }
 
-  const { sales: allS, returns: allR } = flattenDatasets(allMonths, filters.includeArchived);
   // Apply non-time filters so comparison is apples-to-apples!
   const dimOnly: FilterState = {
     ...DEFAULT_FILTERS,
     states: filters.states,
     hsnCodes: filters.hsnCodes,
     products: filters.products,
+    salesTypes: filters.salesTypes,
+    ecos: filters.ecos,
+    registerScope: filters.registerScope,
     invoiceSearch: filters.invoiceSearch,
     gstRates: filters.gstRates,
     includeArchived: filters.includeArchived,
@@ -458,11 +552,25 @@ export function buildKpiCards(
       (pt) => pt.netTaxable
     ),
     make(
-      'tcsValue', 'TCS Value (0.5%)', 'TCS Value', 'gst',
-      round2(current.netTaxable * 0.005), p ? round2(p.netTaxable * 0.005) : null, 'currency', true,
-      'Net Taxable Value × 0.5% (Meesho TCS)',
-      `0.5% deducted on ${formatINR(current.netTaxable, true)} net taxable value`,
-      (pt) => round2(pt.netTaxable * 0.005)
+      'tcsValue',
+      current.tcsEnabled ? `TCS Value (${current.tcsRateApplied}%)` : 'TCS Value (Off)',
+      'TCS Value',
+      'gst',
+      current.tcsValue,
+      p ? p.tcsValue : null,
+      'currency',
+      true,
+      !current.tcsEnabled
+        ? 'Disabled in Company Master settings'
+        : current.tcsEligibleNetTaxable > 0
+        ? `Only taxable ECO sales (${current.tcsRateApplied}% rate)`
+        : 'No taxable ECO sales in filter (excl. B2B/Direct/Exempt)',
+      !current.tcsEnabled
+        ? 'Enable auto-TCS in Company Master (Settings) to calculate TCS on taxable ECO sales.'
+        : current.tcsEligibleNetTaxable > 0
+        ? `${current.tcsRateApplied}% on ${formatINR(current.tcsEligibleNetTaxable, true)} eligible taxable ECO net sales (excludes B2B, Direct & 0% exempt goods).`
+        : 'TCS applies strictly to taxable E-Commerce Operator (ECO) sales. B2B, Direct sales, and GST-exempt (0%) goods carry ₹0 TCS.',
+      (pt) => pt.tcsValue ?? 0
     ),
     make(
       'netGst', 'Net GST on Transactions', 'Net GST', 'gst',
@@ -537,7 +645,8 @@ export function buildKpiCards(
 export function buildTimeSeries(
   sales: SalesRecord[],
   returns: SalesRecord[],
-  granularity: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'fy'
+  granularity: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'fy',
+  tcsConfig: TcsConfig = DEFAULT_TCS_CONFIG
 ): TimeSeriesPoint[] {
   const bucketMap = new Map<string, {
     label: string;
@@ -550,6 +659,8 @@ export function buildTimeSeries(
     returnTaxable: number;
     returnGst: number;
     returnQty: number;
+    tcsEligibleSalesTax: number;
+    tcsEligibleRetTax: number;
     invSet: Set<string>;
     retSet: Set<string>;
   }>();
@@ -590,6 +701,8 @@ export function buildTimeSeries(
         returnTaxable: 0,
         returnGst: 0,
         returnQty: 0,
+        tcsEligibleSalesTax: 0,
+        tcsEligibleRetTax: 0,
         invSet: new Set(),
         retSet: new Set(),
       };
@@ -604,6 +717,7 @@ export function buildTimeSeries(
     e.grossTaxable += s.taxableValue;
     e.grossGst += s.gstAmount;
     e.grossQty += s.quantity;
+    if (isTcsEligibleSale(s)) e.tcsEligibleSalesTax += s.taxableValue;
     if (s.invoiceNumber) e.invSet.add(s.invoiceNumber.toUpperCase());
   }
 
@@ -613,35 +727,42 @@ export function buildTimeSeries(
     e.returnTaxable += r.taxableValue;
     e.returnGst += r.gstAmount;
     e.returnQty += r.quantity;
+    if (isTcsEligibleSale(r)) e.tcsEligibleRetTax += r.taxableValue;
     if (r.invoiceNumber) e.retSet.add(r.invoiceNumber.toUpperCase());
   }
 
+  const tcsRateFrac = tcsConfig.autoCalculateTcs && tcsConfig.tcsRate > 0 ? Math.max(0, tcsConfig.tcsRate) / 100 : 0;
+
   const sorted = Array.from(bucketMap.entries())
     .sort((a, b) => a[1].sortKey.localeCompare(b[1].sortKey))
-    .map(([key, e]) => ({
-      key,
-      label: e.label,
-      sortKey: e.sortKey,
-      grossInvoice: round2(e.grossInvoice),
-      grossTaxable: round2(e.grossTaxable),
-      grossGst: round2(e.grossGst),
-      grossQty: round2(e.grossQty),
-      returnInvoice: round2(e.returnInvoice),
-      returnTaxable: round2(e.returnTaxable),
-      returnGst: round2(e.returnGst),
-      returnQty: round2(e.returnQty),
-      netInvoice: round2(e.grossInvoice - e.returnInvoice),
-      netTaxable: round2(e.grossTaxable - e.returnTaxable),
-      netGst: round2(e.grossGst - e.returnGst),
-      netQty: round2(e.grossQty - e.returnQty),
-      invoiceCount: e.invSet.size,
-      returnCount: e.retSet.size,
-      returnPct: e.grossInvoice > 0 ? round2((e.returnInvoice / e.grossInvoice) * 100) : 0,
-      rolling3mNet: null as number | null,
-      rolling6mNet: null as number | null,
-      wowGrowthPct: null as number | null,
-      momGrowthPct: null as number | null,
-    }));
+    .map(([key, e]) => {
+      const eligNet = e.tcsEligibleSalesTax - e.tcsEligibleRetTax;
+      return {
+        key,
+        label: e.label,
+        sortKey: e.sortKey,
+        grossInvoice: round2(e.grossInvoice),
+        grossTaxable: round2(e.grossTaxable),
+        grossGst: round2(e.grossGst),
+        grossQty: round2(e.grossQty),
+        returnInvoice: round2(e.returnInvoice),
+        returnTaxable: round2(e.returnTaxable),
+        returnGst: round2(e.returnGst),
+        returnQty: round2(e.returnQty),
+        netInvoice: round2(e.grossInvoice - e.returnInvoice),
+        netTaxable: round2(e.grossTaxable - e.returnTaxable),
+        netGst: round2(e.grossGst - e.returnGst),
+        netQty: round2(e.grossQty - e.returnQty),
+        tcsValue: tcsRateFrac > 0 && eligNet > 0 ? round2(eligNet * tcsRateFrac) : 0,
+        invoiceCount: e.invSet.size,
+        returnCount: e.retSet.size,
+        returnPct: e.grossInvoice > 0 ? round2((e.returnInvoice / e.grossInvoice) * 100) : 0,
+        rolling3mNet: null as number | null,
+        rolling6mNet: null as number | null,
+        wowGrowthPct: null as number | null,
+        momGrowthPct: null as number | null,
+      };
+    });
 
   // Rolling averages & period growth
   for (let i = 0; i < sorted.length; i++) {
@@ -671,7 +792,7 @@ export function buildContributorBreakdown(
   returns: SalesRecord[],
   prevSales: SalesRecord[],
   prevReturns: SalesRecord[],
-  dimension: 'state' | 'hsn' | 'product' | 'gstRate' | 'customer' | 'invoice',
+  dimension: 'state' | 'hsn' | 'product' | 'gstRate' | 'customer' | 'invoice' | 'salesType' | 'eco',
   allReturnsForCohort?: SalesRecord[]
 ): ContributorRow[] {
   const keyOf = (r: SalesRecord): { key: string; label: string; subLabel?: string; gstRate?: number } => {
@@ -708,6 +829,26 @@ export function buildContributorBreakdown(
           label: r.invoiceNumber,
           subLabel: `${r.date} · ${r.customerName}`,
         };
+      case 'salesType': {
+        const val = r.salesType || 'Unspecified';
+        return {
+          key: val,
+          label: val,
+          subLabel: val.toLowerCase().startsWith('direct') ? 'Direct channel' : 'E-commerce operator',
+        };
+      }
+      case 'eco': {
+        const val = r.eco || 'Direct';
+        const lower = val.toLowerCase();
+        return {
+          key: val,
+          label: val,
+          subLabel:
+            lower === 'direct' || lower === 'none'
+              ? 'Direct sale · No ECO TCS'
+              : 'ECO taxable sales eligible for TCS',
+        };
+      }
     }
   };
 
